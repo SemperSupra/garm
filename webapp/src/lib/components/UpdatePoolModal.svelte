@@ -14,9 +14,11 @@
 	export let poolType: 'pool' | 'scaleset' = 'pool';
 	export let submitting = false;
 	export let blockedReason = '';
+	export let canReadController = false;
 
 	const dispatch = createEventDispatcher<{
 		close: void;
+		readController: void;
 		submit: any;
 	}>();
 
@@ -450,7 +452,14 @@
 			/>
 
 			{#if blockedReason}
-				<p role="status" class="rounded-md border border-amber-500 p-3 text-sm text-gray-900 dark:text-gray-100">{blockedReason}</p>
+				<div class="rounded-md border border-amber-500 p-3 text-sm text-gray-900 dark:text-gray-100">
+					<p role="status">{blockedReason}</p>
+					{#if canReadController}
+						<button type="button" class="mt-2 rounded border border-gray-300 px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-600" on:click={() => dispatch('readController')}>
+							Read controller state
+						</button>
+					{/if}
+				</div>
 			{/if}
 
 			<!-- Action Buttons -->

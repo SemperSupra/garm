@@ -19,7 +19,13 @@
 	let scaleSet: ScaleSet | null = null;
 	let loading = true;
 	let error = '';
-	let showUpdateModal = false;
+	let draftScaleSet: ScaleSet | null = null;
+	const editableFields = [
+		'id', 'scale_set_id', 'name', 'provider_name', 'repo_id', 'org_id', 'enterprise_id', 'endpoint',
+		'image', 'flavor', 'max_runners', 'min_idle_runners', 'runner_bootstrap_timeout',
+		'runner_prefix', 'os_type', 'os_arch', 'github-runner-group', 'enabled',
+		'enable_shell', 'extra_specs', 'template_id', 'proxy_id'
+	] as const satisfies readonly (keyof ScaleSet)[];
 	let saving = false;
 	let pendingReadback: { id: number; githubId?: number; expected: UpdateScaleSetParams; acknowledged: boolean } | null = null;
 	let updateOutcome: 'pending' | 'unavailable' | 'mismatch' | 'observed' | 'ambiguous' | null = null;
@@ -34,6 +40,18 @@
 	$: eventReadbackRequired = eventRevision !== observedEventRevision;
 	$: controlsHeld = saving || !streamConnected || streamReadbackRequired || eventReadbackRequired || updateOutcome === 'pending' ||
 		updateOutcome === 'unavailable' || updateOutcome === 'ambiguous' || updateOutcome === 'mismatch';
+	$: draftDrifted = draftScaleSet !== null && scaleSet !== null &&
+		editableFields.some(field => !sameValue(draftScaleSet?.[field], scaleSet?.[field]));
+	$: draftNeedsReadback = streamReadbackRequired || eventReadbackRequired || updateOutcome === 'unavailable';
+	$: draftBlockReason = !streamConnected
+		? 'Live updates disconnected. Your draft is still here.'
+		: updateOutcome === 'pending'
+			? 'Checking controller state…'
+			: draftNeedsReadback
+				? readbackError || 'Read current controller state before saving this draft.'
+				: draftDrifted
+					? 'Controller settings changed. Your draft is still here. Close this editor and reopen it to edit the current settings.'
+					: '';
 	let showDeleteModal = false;
 	let showDeleteInstanceModal = false;
 	let selectedInstance: Instance | null = null;
@@ -59,7 +77,7 @@
 			observedStreamRevision = readStreamRevision;
 			if (page.state?.scaleSetEditId === id) {
 				replaceState(page.url.href, { ...page.state, scaleSetEditId: undefined });
-				showUpdateModal = eventRevision === readRevision;
+				if (eventRevision === readRevision) draftScaleSet = structuredClone(scaleSet);
 			}
 			
 		} catch (err) {
@@ -72,19 +90,23 @@
 		}
 	}
 
+	function openDraft() {
+		if (scaleSet && !controlsHeld) draftScaleSet = structuredClone(scaleSet);
+	}
+
 	async function handleUpdate(params: UpdateScaleSetParams) {
 		const id = scaleSet?.id;
-		if (!id || id !== scaleSetId || saving || controlsHeld) return;
+		if (!id || id !== scaleSetId || !draftScaleSet || draftDrifted || controlsHeld) return;
 		saving = true;
 		readbackError = '';
 		pendingReadback = { id, githubId: scaleSet?.scale_set_id || undefined, expected: structuredClone(params), acknowledged: false };
 		try {
 			await garmApi.updateScaleSet(id, params);
 			pendingReadback.acknowledged = true;
-			showUpdateModal = false;
+			draftScaleSet = null;
 			await readControllerState();
 		} catch (err) {
-			showUpdateModal = false;
+			draftScaleSet = null;
 			readbackError = extractAPIError(err);
 			updateOutcome = 'ambiguous';
 		} finally {
@@ -140,8 +162,12 @@
 				(['proxy_id', 'template_id', 'min_idle_runners', 'max_runners'].includes(key) && requested === 0);
 		}
 		return field === 'extra_specs'
-			? JSON.stringify(actual, sortObjectKeys) === JSON.stringify(requested, sortObjectKeys)
+			? sameValue(actual, requested)
 			: actual === requested;
+	}
+
+	function sameValue(a: unknown, b: unknown): boolean {
+		return a === b || JSON.stringify(a, sortObjectKeys) === JSON.stringify(b, sortObjectKeys);
 	}
 
 	function sortObjectKeys(_key: string, value: unknown): unknown {
@@ -345,7 +371,7 @@
 			title={scaleSet.name || 'Scale Set'}
 			subtitle="Scale set for {getEntityName(scaleSet)} ({getEntityType(scaleSet)}) • GitHub Runner Scale Set"
 			forgeIcon={getForgeIcon('github')}
-			onEdit={() => showUpdateModal = true}
+			onEdit={openDraft}
 			onDelete={() => showDeleteModal = true}
 			editDisabled={controlsHeld}
 			deleteDisabled={controlsHeld}
@@ -584,14 +610,15 @@
 </div>
 
 <!-- Modals -->
-{#if showUpdateModal && scaleSet}
+<!-- Keep the form bound to the snapshot from which its draft was made. -->
+{#if draftScaleSet}
 	<UpdateScaleSetModal
-		pool={scaleSet}
+		pool={draftScaleSet}
 		submitting={saving}
-		blockedReason={!saving && (!streamConnected || streamReadbackRequired)
-			? 'Live updates were interrupted. Keep this draft open to review it, or close the editor and read current state before editing again.'
-			: eventReadbackRequired && !saving ? 'A Scale Set change was reported. Close this editor and read current state before saving.' : ''}
-		on:close={() => showUpdateModal = false}
+		blockedReason={saving ? '' : draftBlockReason}
+		canReadController={streamConnected && draftNeedsReadback && updateOutcome !== 'pending' && !saving}
+		on:readController={() => readControllerState()}
+		on:close={() => draftScaleSet = null}
 		on:submit={(e) => handleUpdate(e.detail)}
 	/>
 {/if}
