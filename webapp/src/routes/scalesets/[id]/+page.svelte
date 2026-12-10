@@ -21,15 +21,19 @@
 	let error = '';
 	let showUpdateModal = false;
 	let saving = false;
-	let pendingReadback: { id: number; githubId?: number; name?: string; acknowledged: boolean } | null = null;
+	let pendingReadback: { id: number; githubId?: number; expected: UpdateScaleSetParams; acknowledged: boolean } | null = null;
 	let updateOutcome: 'pending' | 'unavailable' | 'mismatch' | 'observed' | 'ambiguous' | null = null;
 	let readbackError = '';
-	let readbackName: string | undefined;
+	let mismatchedFields: string[] = [];
 	let eventRevision = 0;
 	let observedEventRevision = 0;
+	let streamConnected = false;
+	let streamRevision = 0;
+	let observedStreamRevision = 0;
+	$: streamReadbackRequired = streamRevision !== observedStreamRevision;
 	$: eventReadbackRequired = eventRevision !== observedEventRevision;
-	$: controlsHeld = saving || eventReadbackRequired || updateOutcome === 'pending' ||
-		updateOutcome === 'unavailable' || updateOutcome === 'ambiguous';
+	$: controlsHeld = saving || !streamConnected || streamReadbackRequired || eventReadbackRequired || updateOutcome === 'pending' ||
+		updateOutcome === 'unavailable' || updateOutcome === 'ambiguous' || updateOutcome === 'mismatch';
 	let showDeleteModal = false;
 	let showDeleteInstanceModal = false;
 	let selectedInstance: Instance | null = null;
@@ -45,12 +49,14 @@
 			error = '';
 			const id = scaleSetId;
 			const readRevision = eventRevision;
+			const readStreamRevision = streamRevision;
 			const observed = await garmApi.getScaleSet(id);
 			if (observed.id !== id) {
 				throw new Error('The controller returned a different Scale Set ID.');
 			}
 			scaleSet = { ...observed, instances: observed.instances ?? [] };
 			observedEventRevision = readRevision;
+			observedStreamRevision = readStreamRevision;
 			if (page.state?.scaleSetEditId === id) {
 				replaceState(page.url.href, { ...page.state, scaleSetEditId: undefined });
 				showUpdateModal = eventRevision === readRevision;
@@ -60,6 +66,9 @@
 			error = err instanceof Error ? err.message : 'Failed to load scale set';
 		} finally {
 			loading = false;
+			if (scaleSet && streamConnected && streamRevision === 1 && observedStreamRevision === 0) {
+				void readControllerState(true);
+			}
 		}
 	}
 
@@ -68,7 +77,7 @@
 		if (!id || id !== scaleSetId || saving || controlsHeld) return;
 		saving = true;
 		readbackError = '';
-		pendingReadback = { id, githubId: scaleSet?.scale_set_id || undefined, name: params.name, acknowledged: false };
+		pendingReadback = { id, githubId: scaleSet?.scale_set_id || undefined, expected: structuredClone(params), acknowledged: false };
 		try {
 			await garmApi.updateScaleSet(id, params);
 			pendingReadback.acknowledged = true;
@@ -83,14 +92,19 @@
 		}
 	}
 
-	async function readControllerState() {
+	async function readControllerState(initial = false) {
 		const id = pendingReadback?.id ?? scaleSet?.id;
 		if (!id || id !== scaleSetId || updateOutcome === 'pending') return;
-		const target = pendingReadback ?? { id, githubId: scaleSet?.scale_set_id || undefined, name: undefined };
+		if (!streamConnected) {
+			if (pendingReadback) updateOutcome = 'unavailable';
+			return;
+		}
+		const target = pendingReadback ?? { id, githubId: scaleSet?.scale_set_id || undefined, expected: {} };
 		const readRevision = eventRevision;
+		const readStreamRevision = streamRevision;
 		updateOutcome = 'pending';
 		readbackError = '';
-		readbackName = undefined;
+		mismatchedFields = [];
 		try {
 			const observed = await garmApi.getScaleSet(target.id);
 			if (observed.id !== target.id) {
@@ -99,20 +113,52 @@
 			if (target.githubId !== undefined && observed.scale_set_id !== target.githubId) {
 				throw new Error('The controller reports a different GitHub Scale Set ID.');
 			}
+			if (streamRevision !== readStreamRevision) {
+				updateOutcome = pendingReadback ? 'unavailable' : null;
+				return;
+			}
 			scaleSet = { ...observed, instances: observed.instances ?? [] };
 			observedEventRevision = readRevision;
-			readbackName = observed.name;
-			updateOutcome = target.name !== undefined && observed.name !== target.name
-				? 'mismatch'
-				: 'observed';
+			observedStreamRevision = readStreamRevision;
+			mismatchedFields = Object.entries(target.expected)
+				.filter(([field, requested]) => !matchesField(observed, field, requested))
+				.map(([field]) => field);
+			updateOutcome = mismatchedFields.length ? 'mismatch' : initial ? null : 'observed';
 		} catch (err) {
 			readbackError = extractAPIError(err);
 			updateOutcome = 'unavailable';
 		}
 	}
 
+	// The controller omits zero values for these fields, and exposes the
+	// runner group under the stored field name rather than the request key.
+	function matchesField(observed: ScaleSet, field: string, requested: unknown): boolean {
+		const key = field === 'runner_group' ? 'github-runner-group' : field;
+		const actual = observed[key as keyof ScaleSet];
+		if (actual === undefined) {
+			return (key === 'enabled' && requested === false) ||
+				(['proxy_id', 'template_id', 'min_idle_runners', 'max_runners'].includes(key) && requested === 0);
+		}
+		return field === 'extra_specs'
+			? JSON.stringify(actual, sortObjectKeys) === JSON.stringify(requested, sortObjectKeys)
+			: actual === requested;
+	}
+
+	function sortObjectKeys(_key: string, value: unknown): unknown {
+		if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+		const object = value as Record<string, unknown>;
+		return Object.fromEntries(Object.keys(object).sort().map(key => [key, object[key]]));
+	}
+
+	function useObservedState() {
+		if (!streamConnected || streamReadbackRequired || eventReadbackRequired || saving) return;
+		pendingReadback = null;
+		updateOutcome = null;
+		mismatchedFields = [];
+	}
+
 	async function handleDelete() {
-		if (!scaleSet) return;
+		if (!scaleSet || controlsHeld) return;
 		try {
 			await garmApi.deleteScaleSet(scaleSet.id!);
 			goto(resolve('/scalesets'));
@@ -216,6 +262,13 @@
 
 
 	onMount(() => {
+		const unsubscribeConnection = websocketStore.subscribe(({ connected }) => {
+			if (connected === streamConnected) return;
+			streamConnected = connected;
+			streamRevision += 1;
+			if (!connected) showDeleteModal = false;
+			if (streamRevision === 1 && scaleSet && !loading) void readControllerState(true);
+		});
 		loadScaleSet();
 
 		// Subscribe to scaleSet events
@@ -234,6 +287,7 @@
 
 		// Combine unsubscribe functions
 		unsubscribeWebsocket = () => {
+			unsubscribeConnection();
 			unsubscribeScaleSet();
 			unsubscribeInstance();
 		};
@@ -297,11 +351,18 @@
 			deleteDisabled={controlsHeld}
 		/>
 
-		{#if updateOutcome || eventReadbackRequired}
-			<section aria-label="Update readback" class="rounded-lg border border-l-4 bg-white p-4 text-sm text-gray-900 dark:bg-gray-800 dark:text-gray-100 {eventReadbackRequired || updateOutcome === 'mismatch' || updateOutcome === 'unavailable' || updateOutcome === 'ambiguous'
+		{#if updateOutcome || eventReadbackRequired || !streamConnected || streamReadbackRequired}
+			<section aria-label="Update readback" class="rounded-lg border border-l-4 bg-white p-4 text-sm text-gray-900 dark:bg-gray-800 dark:text-gray-100 {!streamConnected || streamReadbackRequired || eventReadbackRequired || updateOutcome === 'mismatch' || updateOutcome === 'unavailable' || updateOutcome === 'ambiguous'
 					? 'border-gray-200 border-l-amber-500 dark:border-gray-700 dark:border-l-amber-400'
 					: 'border-gray-200 border-l-gray-400 dark:border-gray-700 dark:border-l-gray-500'}">
 				<div role="status" aria-live="polite">
+					{#if !streamConnected}
+						<p class="text-base font-semibold">Live updates disconnected</p>
+						<p class="mt-1">The last controller readback stays visible. Editing is paused.</p>
+					{:else if streamReadbackRequired}
+						<p class="text-base font-semibold">{streamRevision > 1 ? 'Live updates reconnected' : 'Live updates connected'}</p>
+						<p class="mt-1">Read current controller state before editing. Changes may have been missed.</p>
+					{/if}
 					{#if eventReadbackRequired && updateOutcome !== 'pending'}
 						<p class="text-base font-semibold">Scale Set change reported</p>
 						<p class="mt-1">The details below are the last controller readback. Read current state before editing.</p>
@@ -315,19 +376,26 @@
 						<p class="text-base font-semibold">Controller readback unavailable</p>
 						<p class="mt-1">The details below are the last available controller state.</p>
 					{:else if updateOutcome === 'mismatch'}
-						<p class="text-base font-semibold">Controller name differs from the request</p>
+						<p class="text-base font-semibold">{mismatchedFields.length === 1 && mismatchedFields[0] === 'name'
+							? 'Controller name differs from the request'
+							: 'Controller fields differ from the request'}</p>
+						<p class="mt-1">Fields with different values: {mismatchedFields.map(field => field.replaceAll('_', ' ')).join(', ')}.</p>
+						{#if mismatchedFields.includes('name')}
 						<dl class="mt-2 grid gap-2 sm:grid-cols-2">
 							<div class="min-w-0">
 								<dt class="text-gray-600 dark:text-gray-300">Requested name</dt>
-								<dd class="break-words font-medium">{pendingReadback?.name}</dd>
+								<dd class="break-words font-medium">{pendingReadback?.expected.name}</dd>
 							</div>
 							<div class="min-w-0">
 								<dt class="text-gray-600 dark:text-gray-300">Controller readback name</dt>
-								<dd class="break-words font-medium">{readbackName}</dd>
+								<dd class="break-words font-medium">{scaleSet.name}</dd>
 							</div>
 						</dl>
+						{/if}
 					{:else if updateOutcome === 'observed'}
-						<p class="text-base font-semibold">{pendingReadback?.name === undefined ? 'Controller state reloaded' : 'Requested name seen in controller readback'}</p>
+						<p class="text-base font-semibold">{pendingReadback?.expected.name !== undefined && Object.keys(pendingReadback.expected).length === 1
+							? 'Requested name seen in controller readback'
+							: pendingReadback ? 'Requested fields seen in controller readback' : 'Controller state reloaded'}</p>
 					{/if}
 					{#if pendingReadback?.acknowledged && updateOutcome !== 'pending'}
 						<p class="mt-1">Update acknowledged by the controller. GitHub routing and runner state have no independent readback on this page.</p>
@@ -338,9 +406,14 @@
 						<p class="mt-1 break-words">{readbackError}</p>
 					{/if}
 				</div>
-				{#if updateOutcome !== 'pending' && (eventReadbackRequired || updateOutcome === 'unavailable' || updateOutcome === 'ambiguous' || updateOutcome === 'mismatch')}
-					<button type="button" class="mt-3 rounded border border-gray-300 px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-600" on:click={readControllerState}>
+				{#if streamConnected && updateOutcome !== 'pending' && (streamReadbackRequired || eventReadbackRequired || updateOutcome === 'unavailable' || updateOutcome === 'ambiguous' || updateOutcome === 'mismatch')}
+					<button type="button" class="mt-3 rounded border border-gray-300 px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-600" on:click={() => readControllerState()}>
 						Read controller state
+					</button>
+				{/if}
+				{#if updateOutcome === 'mismatch' && streamConnected && !streamReadbackRequired && !eventReadbackRequired}
+					<button type="button" class="mt-3 rounded border border-gray-300 px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-600" on:click={useObservedState}>
+						Use observed controller state
 					</button>
 				{/if}
 			</section>
@@ -515,7 +588,9 @@
 	<UpdateScaleSetModal
 		pool={scaleSet}
 		submitting={saving}
-		blockedReason={eventReadbackRequired && !saving ? 'A Scale Set change was reported. Close this editor and read current state before saving.' : ''}
+		blockedReason={!saving && (!streamConnected || streamReadbackRequired)
+			? 'Live updates were interrupted. Keep this draft open to review it, or close the editor and read current state before editing again.'
+			: eventReadbackRequired && !saving ? 'A Scale Set change was reported. Close this editor and read current state before saving.' : ''}
 		on:close={() => showUpdateModal = false}
 		on:submit={(e) => handleUpdate(e.detail)}
 	/>

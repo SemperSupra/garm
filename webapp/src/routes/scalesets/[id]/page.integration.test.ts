@@ -26,7 +26,10 @@ vi.mock('$lib/api/client.js', () => ({
 vi.mock('$lib/stores/websocket.js', () => ({
 	websocketStore: {
 		subscribeToEntity: vi.fn(() => vi.fn()),
-		subscribe: vi.fn(() => () => {})
+		subscribe: vi.fn((callback) => {
+			callback({ connected: true });
+			return () => {};
+		})
 	}
 }));
 

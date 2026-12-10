@@ -286,26 +286,9 @@
 			/>
 			<h1 class="text-xl font-bold text-gray-900 dark:text-white">GARM</h1>
 			
-			<!-- Mobile WebSocket Status -->
-			<div class="flex items-center ml-2">
-				{#if wsState.connected}
-					<div class="flex items-center">
-						<div class="w-2 h-2 bg-green-500 rounded-full animate-pulse shadow-sm" title="Live updates enabled"></div>
-					</div>
-				{:else if wsState.connecting}
-					<div class="flex items-center">
-						<div class="w-2 h-2 bg-yellow-500 rounded-full animate-pulse shadow-sm" title="Connecting to live updates"></div>
-					</div>
-				{:else if wsState.error}
-					<div class="flex items-center">
-						<div class="w-2 h-2 bg-red-500 rounded-full shadow-sm" title="Live updates unavailable"></div>
-					</div>
-				{:else}
-					<div class="flex items-center">
-						<div class="w-2 h-2 bg-gray-400 rounded-full shadow-sm" title="Manual refresh mode"></div>
-					</div>
-				{/if}
-			</div>
+			<span class="text-xs text-gray-600 dark:text-gray-300">
+				{wsState.connected ? 'Live updates' : wsState.connecting ? 'Connecting' : 'Updates offline'}
+			</span>
 		</div>
 
 		<!-- Mobile theme toggle -->
