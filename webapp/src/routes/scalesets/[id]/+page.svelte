@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { garmApi } from '$lib/api/client.js';
-	import type { ScaleSet, CreateScaleSetParams } from '$lib/api/generated/api.js';
+	import type { ScaleSet, UpdateScaleSetParams } from '$lib/api/generated/api.js';
 	import { resolve } from '$app/paths';
 	import UpdateScaleSetModal from '$lib/components/UpdateScaleSetModal.svelte';
 	import DeleteModal from '$lib/components/DeleteModal.svelte';
@@ -20,6 +20,13 @@
 	let loading = true;
 	let error = '';
 	let showUpdateModal = false;
+	let saving = false;
+	let pendingReadback: { id: number; githubId?: number; name?: string; acknowledged: boolean } | null = null;
+	let updateOutcome: 'pending' | 'unavailable' | 'mismatch' | 'observed' | 'ambiguous' | null = null;
+	let readbackError = '';
+	let readbackName: string | undefined;
+	$: controlsHeld = saving || updateOutcome === 'pending' ||
+		updateOutcome === 'unavailable' || updateOutcome === 'ambiguous';
 	let showDeleteModal = false;
 	let showDeleteInstanceModal = false;
 	let selectedInstance: Instance | null = null;
@@ -33,11 +40,12 @@
 		try {
 			loading = true;
 			error = '';
-			scaleSet = await garmApi.getScaleSet(scaleSetId);
-			// Ensure instances array always exists for websocket updates
-			if (!scaleSet.instances) {
-				scaleSet.instances = [];
+			const id = scaleSetId;
+			const observed = await garmApi.getScaleSet(id);
+			if (observed.id !== id) {
+				throw new Error('The controller returned a different Scale Set ID.');
 			}
+			scaleSet = { ...observed, instances: observed.instances ?? [] };
 			
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load scale set';
@@ -46,18 +54,48 @@
 		}
 	}
 
-	async function handleUpdate(params: Partial<CreateScaleSetParams>) {
-		if (!scaleSet) return;
+	async function handleUpdate(params: UpdateScaleSetParams) {
+		const id = scaleSet?.id;
+		if (!id || id !== scaleSetId || saving || controlsHeld) return;
+		saving = true;
+		readbackError = '';
+		pendingReadback = { id, githubId: scaleSet?.scale_set_id || undefined, name: params.name, acknowledged: false };
 		try {
-			await garmApi.updateScaleSet(scaleSet.id!, params);
-			await loadScaleSet();
-			toastStore.success(
-				'Scale Set Updated',
-				`Scale Set ${scaleSet.name} has been updated successfully.`
-			);
+			await garmApi.updateScaleSet(id, params);
+			pendingReadback.acknowledged = true;
 			showUpdateModal = false;
+			await readControllerState();
 		} catch (err) {
-			toastStore.error('Update Failed', extractAPIError(err));
+			showUpdateModal = false;
+			readbackError = extractAPIError(err);
+			updateOutcome = 'ambiguous';
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function readControllerState() {
+		const target = pendingReadback;
+		if (!target || updateOutcome === 'pending') return;
+		updateOutcome = 'pending';
+		readbackError = '';
+		readbackName = undefined;
+		try {
+			const observed = await garmApi.getScaleSet(target.id);
+			if (observed.id !== target.id) {
+				throw new Error('The controller returned a different Scale Set ID.');
+			}
+			if (target.githubId !== undefined && observed.scale_set_id !== target.githubId) {
+				throw new Error('The controller reports a different GitHub Scale Set ID.');
+			}
+			scaleSet = { ...observed, instances: observed.instances ?? [] };
+			readbackName = observed.name;
+			updateOutcome = target.name !== undefined && observed.name !== target.name
+				? 'mismatch'
+				: 'observed';
+		} catch (err) {
+			readbackError = extractAPIError(err);
+			updateOutcome = 'unavailable';
 		}
 	}
 
@@ -116,6 +154,7 @@
 	function handleScaleSetEvent(event: WebSocketEvent) {
 		
 		if (event.operation === 'update') {
+			if (controlsHeld) return;
 			const updatedScaleSet = event.payload as ScaleSet;
 			// Only update if this is the scale set we're viewing
 			if (scaleSet && updatedScaleSet.id === scaleSet.id) {
@@ -240,7 +279,54 @@
 			forgeIcon={getForgeIcon('github')}
 			onEdit={() => showUpdateModal = true}
 			onDelete={() => showDeleteModal = true}
+			editDisabled={controlsHeld}
+			deleteDisabled={controlsHeld}
 		/>
+
+		{#if updateOutcome}
+			<section aria-label="Update readback" class="rounded-lg border border-l-4 bg-white p-4 text-sm text-gray-900 dark:bg-gray-800 dark:text-gray-100 {updateOutcome === 'mismatch' || updateOutcome === 'unavailable' || updateOutcome === 'ambiguous'
+					? 'border-gray-200 border-l-amber-500 dark:border-gray-700 dark:border-l-amber-400'
+					: 'border-gray-200 border-l-gray-400 dark:border-gray-700 dark:border-l-gray-500'}">
+				<div role="status" aria-live="polite">
+					{#if updateOutcome === 'pending'}
+						<p class="text-base font-semibold">Checking controller state…</p>
+					{:else if updateOutcome === 'ambiguous'}
+						<p class="text-base font-semibold">Update acknowledgement unavailable</p>
+						<p class="mt-1">Read the controller state before trying another change.</p>
+					{:else if updateOutcome === 'unavailable'}
+						<p class="text-base font-semibold">Controller readback unavailable</p>
+						<p class="mt-1">The details below are the last available controller state.</p>
+					{:else if updateOutcome === 'mismatch'}
+						<p class="text-base font-semibold">Controller name differs from the request</p>
+						<dl class="mt-2 grid gap-2 sm:grid-cols-2">
+							<div class="min-w-0">
+								<dt class="text-gray-600 dark:text-gray-300">Requested name</dt>
+								<dd class="break-words font-medium">{pendingReadback?.name}</dd>
+							</div>
+							<div class="min-w-0">
+								<dt class="text-gray-600 dark:text-gray-300">Controller readback name</dt>
+								<dd class="break-words font-medium">{readbackName}</dd>
+							</div>
+						</dl>
+					{:else}
+						<p class="text-base font-semibold">{pendingReadback?.name === undefined ? 'Controller state reloaded' : 'Requested name seen in controller readback'}</p>
+					{/if}
+					{#if pendingReadback?.acknowledged && updateOutcome !== 'pending'}
+						<p class="mt-1">Update acknowledged by the controller. GitHub routing and runner state have no independent readback on this page.</p>
+					{:else if updateOutcome === 'observed'}
+						<p class="mt-1">Current controller state is available. The update acknowledgement is still unknown.</p>
+					{/if}
+					{#if readbackError}
+						<p class="mt-1 break-words">{readbackError}</p>
+					{/if}
+				</div>
+				{#if updateOutcome === 'unavailable' || updateOutcome === 'ambiguous' || updateOutcome === 'mismatch'}
+					<button type="button" class="mt-3 rounded border border-gray-300 px-3 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-600" on:click={readControllerState}>
+						Read controller state
+					</button>
+				{/if}
+			</section>
+		{/if}
 
 		<!-- Scale Set Details -->
 		<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -250,9 +336,15 @@
 					<h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">Basic Information</h2>
 					<dl class="space-y-4">
 						<div>
-							<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Scale Set ID</dt>
+							<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Controller Scale Set ID</dt>
 							<dd class="mt-1 text-sm text-gray-900 dark:text-white">{scaleSet.id}</dd>
 						</div>
+						{#if scaleSet.scale_set_id}
+							<div>
+								<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">GitHub Scale Set ID</dt>
+								<dd class="mt-1 text-sm text-gray-900 dark:text-white">{scaleSet.scale_set_id}</dd>
+							</div>
+						{/if}
 						<div>
 							<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Name</dt>
 							<dd class="mt-1 text-sm text-gray-900 dark:text-white font-medium">{scaleSet.name}</dd>
@@ -368,7 +460,7 @@
 						{/if}
 						{#if scaleSet.tags && scaleSet.tags.length > 0}
 							<div class="col-span-2">
-								<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Labels</dt>
+								<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Configured labels</dt>
 								<dd class="mt-1 flex flex-wrap gap-2">
 									{#each scaleSet.tags as tag}
 										<span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200">
@@ -404,6 +496,7 @@
 {#if showUpdateModal && scaleSet}
 	<UpdateScaleSetModal
 		pool={scaleSet}
+		submitting={saving}
 		on:close={() => showUpdateModal = false}
 		on:submit={(e) => handleUpdate(e.detail)}
 	/>

@@ -9,10 +9,12 @@
 	}>();
 
 	export let pool: ScaleSet;
+	export let submitting = false;
 </script>
 
 <UpdatePoolModal
 	{pool}
+	{submitting}
 	poolType="scaleset"
 	on:close={() => dispatch('close')}
 	on:submit={(e) => dispatch('submit', e.detail)}

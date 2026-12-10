@@ -12,6 +12,7 @@
 
 	export let pool: Pool | ScaleSet;
 	export let poolType: 'pool' | 'scaleset' = 'pool';
+	export let submitting = false;
 
 	const dispatch = createEventDispatcher<{
 		close: void;
@@ -260,6 +261,7 @@
 	}
 
 	async function handleSubmit() {
+		if (loading || submitting) return;
 		try {
 			loading = true;
 			error = '';
@@ -353,7 +355,7 @@
 	$: submitLabel = isPool ? 'Update Pool' : 'Update Scale Set';
 </script>
 
-<Modal on:close={() => dispatch('close')}>
+<Modal on:close={() => { if (!submitting) dispatch('close'); }}>
 	<div class="max-w-6xl w-full max-h-[90vh] overflow-y-auto">
 		<div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
 			<h2 class="text-xl font-semibold text-gray-900 dark:text-white">
@@ -361,7 +363,7 @@
 			</h2>
 		</div>
 
-		<form on:submit|preventDefault={handleSubmit} class="p-6 space-y-6">
+		<form aria-busy={loading || submitting} on:submit|preventDefault={handleSubmit} class="p-6 space-y-6">
 			{#if error}
 				<div class="rounded-md bg-red-50 dark:bg-red-900 p-4">
 					<p class="text-sm font-medium text-red-800 dark:text-red-200">{error}</p>
@@ -451,16 +453,17 @@
 				<button
 					type="button"
 					on:click={() => dispatch('close')}
+					disabled={submitting}
 					class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 cursor-pointer"
 				>
 					Cancel
 				</button>
 				<button
 					type="submit"
-					disabled={loading || validationError !== ''}
+					disabled={loading || submitting || validationError !== ''}
 					class="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
 				>
-					{#if loading}
+					{#if loading || submitting}
 						<div class="flex items-center">
 							<div class="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
 							Updating...
