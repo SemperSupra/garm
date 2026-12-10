@@ -13,6 +13,7 @@
 	export let pool: Pool | ScaleSet;
 	export let poolType: 'pool' | 'scaleset' = 'pool';
 	export let submitting = false;
+	export let blockedReason = '';
 
 	const dispatch = createEventDispatcher<{
 		close: void;
@@ -261,7 +262,7 @@
 	}
 
 	async function handleSubmit() {
-		if (loading || submitting) return;
+		if (loading || submitting || blockedReason) return;
 		try {
 			loading = true;
 			error = '';
@@ -448,6 +449,10 @@
 				on:enableAgentMode={() => showEntityUpdateModal = true}
 			/>
 
+			{#if blockedReason}
+				<p role="status" class="rounded-md border border-amber-500 p-3 text-sm text-gray-900 dark:text-gray-100">{blockedReason}</p>
+			{/if}
+
 			<!-- Action Buttons -->
 			<div class="flex justify-end space-x-3 pt-6 border-t border-gray-200 dark:border-gray-700">
 				<button
@@ -460,7 +465,7 @@
 				</button>
 				<button
 					type="submit"
-					disabled={loading || submitting || validationError !== ''}
+					disabled={loading || submitting || !!blockedReason || validationError !== ''}
 					class="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
 				>
 					{#if loading || submitting}

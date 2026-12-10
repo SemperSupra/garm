@@ -10,11 +10,13 @@
 
 	export let pool: ScaleSet;
 	export let submitting = false;
+	export let blockedReason = '';
 </script>
 
 <UpdatePoolModal
 	{pool}
 	{submitting}
+	{blockedReason}
 	poolType="scaleset"
 	on:close={() => dispatch('close')}
 	on:submit={(e) => dispatch('submit', e.detail)}
