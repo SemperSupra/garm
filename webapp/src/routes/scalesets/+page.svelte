@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { garmApi } from '$lib/api/client.js';
 	import type { ScaleSet, CreateScaleSetParams } from '$lib/api/generated/api.js';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import CreateScaleSetModal from '$lib/components/CreateScaleSetModal.svelte';
-	import UpdateScaleSetModal from '$lib/components/UpdateScaleSetModal.svelte';
 	import DeleteModal from '$lib/components/DeleteModal.svelte';
-	import Modal from '$lib/components/Modal.svelte';
 	import LoadingState from '$lib/components/LoadingState.svelte';
 	import { eagerCache, eagerCacheManager } from '$lib/stores/eager-cache.js';
 	import { toastStore } from '$lib/stores/toast.js';
@@ -32,10 +32,8 @@
 	let currentPage = 1;
 	let perPage = 25;
 	let showCreateModal = false;
-	let showUpdateModal = false;
 	let showDeleteModal = false;
 	let selectedScaleSet: ScaleSet | null = null;
-	let loadingScaleSetDetails = false;
 	// Filtered and paginated data
 	$: filteredScaleSets = filterEntities(scaleSets, searchTerm, (scaleSet) => getEntityName(scaleSet));
 	$: totalPages = Math.ceil(filteredScaleSets.length / perPage);
@@ -60,26 +58,6 @@
 		);
 	}
 
-	async function handleUpdateScaleSet(params: Partial<CreateScaleSetParams>) {
-		if (!selectedScaleSet) return;
-		try {
-			await garmApi.updateScaleSet(selectedScaleSet.id!, params);
-			// No need to reload - eager cache websocket will handle the update
-			toastStore.success(
-				'Scale Set Updated',
-				`Scale set ${selectedScaleSet.name} has been updated successfully.`
-			);
-			showUpdateModal = false;
-			selectedScaleSet = null;
-		} catch (err) {
-			const errorMessage = extractAPIError(err);
-			toastStore.error(
-				'Update Failed',
-				errorMessage
-			);
-		}
-	}
-
 	async function handleDeleteScaleSet() {
 		if (!selectedScaleSet) return;
 		try {
@@ -102,22 +80,10 @@
 		showCreateModal = true;
 	}
 
-	async function openUpdateModal(scaleSet: ScaleSet) {
-		try {
-			loadingScaleSetDetails = true;
-			// Fetch complete scale set data including extra_specs from API
-			// The scale set list data omits extra_specs to reduce payload size
-			const completeScaleSet = await garmApi.getScaleSet(scaleSet.id!);
-			selectedScaleSet = completeScaleSet;
-			showUpdateModal = true;
-		} catch (err) {
-			const errorMessage = extractAPIError(err);
-			toastStore.error(
-				'Failed to Load Scale Set Details',
-				errorMessage
-			);
-		} finally {
-			loadingScaleSetDetails = false;
+	function openScaleSetEditor(scaleSet: ScaleSet) {
+		const id = scaleSet.id;
+		if (id) {
+			goto(resolve('/scalesets/[id]', { id: String(id) }), { state: { scaleSetEditId: id } });
 		}
 	}
 
@@ -236,7 +202,7 @@
 		actions: [
 			{
 				type: 'edit' as const,
-				handler: (item: any) => openUpdateModal(item)
+				handler: (item: any) => openScaleSetEditor(item)
 			},
 			{
 				type: 'delete' as const,
@@ -260,7 +226,7 @@
 	}
 
 	function handleEdit(event: CustomEvent<{ item: any }>) {
-		openUpdateModal(event.detail.item);
+		openScaleSetEditor(event.detail.item);
 	}
 
 	function handleDelete(event: CustomEvent<{ item: any }>) {
@@ -315,14 +281,6 @@
 	/>
 {/if}
 
-{#if showUpdateModal && selectedScaleSet}
-	<UpdateScaleSetModal
-		pool={selectedScaleSet}
-		on:close={() => { showUpdateModal = false; selectedScaleSet = null; }}
-		on:submit={(e) => handleUpdateScaleSet(e.detail)}
-	/>
-{/if}
-
 {#if showDeleteModal && selectedScaleSet}
 	<DeleteModal
 		title="Delete Scale Set"
@@ -331,13 +289,4 @@
 		on:close={() => { showDeleteModal = false; selectedScaleSet = null; }}
 		on:confirm={handleDeleteScaleSet}
 	/>
-{/if}
-
-<!-- Loading Modal for Scale Set Details -->
-{#if loadingScaleSetDetails}
-	<Modal on:close={() => {/* Prevent closing during load */}}>
-		<div class="p-6">
-			<LoadingState message="Loading scale set details..." />
-		</div>
-	</Modal>
 {/if}

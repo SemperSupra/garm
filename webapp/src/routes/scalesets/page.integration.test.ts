@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import ScaleSetsPage from './+page.svelte';
 import { createMockScaleSet } from '../../test/factories.js';
 
@@ -50,7 +50,7 @@ function createMockCacheState(overrides: any = {}) {
 
 // Mock app stores and navigation
 vi.mock('$app/state', () => ({}));
-vi.mock('$app/navigation', () => ({}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 const mockScaleSet = createMockScaleSet({
 	id: 123,
@@ -399,18 +399,6 @@ describe('Comprehensive Integration Tests for Scale Sets Page', () => {
 			// Create button should be available
 			const createButton = screen.getByText('Add Scale Set');
 			expect(createButton).toBeInTheDocument();
-		});
-
-		it('should handle update scale set workflow', async () => {
-			render(ScaleSetsPage);
-
-			await waitFor(() => {
-				// Wait for component to be ready
-				expect(garmApi.updateScaleSet).toBeDefined();
-			});
-
-			// Update API should be available for the workflow
-			expect(garmApi.updateScaleSet).toBeDefined();
 		});
 
 		it('should handle delete scale set workflow', async () => {
@@ -819,33 +807,20 @@ describe('Comprehensive Integration Tests for Scale Sets Page', () => {
 			expect(createButton).toBeInTheDocument();
 		});
 
-		it('should handle complete update scale set flow', async () => {
-			vi.mocked(eagerCache.subscribe).mockImplementation((callback: (state: any) => void) => {
-				callback(createMockCacheState({
-					scalesets: [mockScaleSet],
-					loaded: {
-						repositories: false,
-						organizations: false,
-						enterprises: false,
-						pools: false,
-						scalesets: true,
-						credentials: false,
-						endpoints: false,
-						controllerInfo: false
-					}
-				}));
-				return () => {};
-			});
-
+		it('should open the matching detail editor without updating from the list', async () => {
+			const { goto } = await import('$app/navigation');
+			const { resolve } = await import('$app/paths');
+			eagerCacheManager.getScaleSets.mockResolvedValue([mockScaleSet]);
 			render(ScaleSetsPage);
 
-			await waitFor(() => {
-				// Update workflow should be integrated
-				expect(garmApi.updateScaleSet).toBeDefined();
-			});
+			const edit = (await screen.findAllByRole('button', { name: /edit/i }))[0];
+			await fireEvent.click(edit);
 
-			// Update integration should be complete
-			expect(garmApi.updateScaleSet).toBeDefined();
+			expect(goto).toHaveBeenCalledWith(
+				resolve('/scalesets/[id]', { id: '123' }),
+				{ state: { scaleSetEditId: 123 } }
+			);
+			expect(garmApi.updateScaleSet).not.toHaveBeenCalled();
 		});
 
 		it('should handle concurrent search and pagination changes', async () => {

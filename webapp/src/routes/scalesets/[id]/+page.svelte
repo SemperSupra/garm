@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { garmApi } from '$lib/api/client.js';
 	import type { ScaleSet, UpdateScaleSetParams } from '$lib/api/generated/api.js';
 	import { resolve } from '$app/paths';
@@ -46,6 +46,10 @@
 				throw new Error('The controller returned a different Scale Set ID.');
 			}
 			scaleSet = { ...observed, instances: observed.instances ?? [] };
+			if (page.state?.scaleSetEditId === id) {
+				replaceState(page.url, { ...page.state, scaleSetEditId: undefined });
+				showUpdateModal = true;
+			}
 			
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load scale set';
