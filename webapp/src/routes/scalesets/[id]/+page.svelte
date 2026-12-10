@@ -31,6 +31,7 @@
 	let updateOutcome: 'pending' | 'unavailable' | 'mismatch' | 'observed' | 'ambiguous' | null = null;
 	let readbackError = '';
 	let mismatchedFields: string[] = [];
+	let unverifiedFields: string[] = [];
 	let eventRevision = 0;
 	let observedEventRevision = 0;
 	let streamConnected = false;
@@ -127,8 +128,9 @@
 		updateOutcome = 'pending';
 		readbackError = '';
 		mismatchedFields = [];
+		unverifiedFields = [];
 		try {
-			const observed = await garmApi.getScaleSet(target.id);
+			const { scaleSet: observed, typedFormat } = await garmApi.getScaleSetReadback(target.id);
 			if (observed.id !== target.id) {
 				throw new Error('The controller returned a different Scale Set ID.');
 			}
@@ -139,12 +141,26 @@
 				updateOutcome = pendingReadback ? 'unavailable' : null;
 				return;
 			}
+			if (typeof observed.name !== 'string' || !observed.name) {
+				throw new Error('The controller did not return a Scale Set name.');
+			}
+			const typedReadback = typedFormat && typeof observed.disable_update === 'boolean' &&
+				typeof observed.enable_shell === 'boolean' && typeof observed.state === 'string' &&
+				Number.isSafeInteger(observed.generation) && Object.hasOwn(observed, 'status_messages');
+			const unknownFields: string[] = [];
+			for (const [field, requested] of Object.entries(target.expected)) {
+				const result = compareField(observed, typedReadback, field, requested);
+				if (result === 'unknown') unknownFields.push(field);
+				if (result === 'different') mismatchedFields = [...mismatchedFields, field];
+			}
+			if (unknownFields.length) {
+				unverifiedFields = unknownFields;
+				updateOutcome = 'unavailable';
+				return;
+			}
 			scaleSet = { ...observed, instances: observed.instances ?? [] };
 			observedEventRevision = readRevision;
 			observedStreamRevision = readStreamRevision;
-			mismatchedFields = Object.entries(target.expected)
-				.filter(([field, requested]) => !matchesField(observed, field, requested))
-				.map(([field]) => field);
 			updateOutcome = mismatchedFields.length ? 'mismatch' : initial ? null : 'observed';
 		} catch (err) {
 			readbackError = extractAPIError(err);
@@ -152,18 +168,36 @@
 		}
 	}
 
-	// The controller omits zero values for these fields, and exposes the
-	// runner group under the stored field name rather than the request key.
-	function matchesField(observed: ScaleSet, field: string, requested: unknown): boolean {
+	// Only the versioned ScaleSet response defines these omitted values.
+	const omittedValues: Partial<UpdateScaleSetParams> = {
+		enabled: false, proxy_id: 0, min_idle_runners: 0, max_runners: 0
+	};
+
+	function compareField(observed: ScaleSet, typedReadback: boolean, field: string, requested: unknown) {
 		const key = field === 'runner_group' ? 'github-runner-group' : field;
-		const actual = observed[key as keyof ScaleSet];
-		if (actual === undefined) {
-			return (key === 'enabled' && requested === false) ||
-				(['proxy_id', 'template_id', 'min_idle_runners', 'max_runners'].includes(key) && requested === 0);
+		const actual = Object.hasOwn(observed, key)
+			? observed[key as keyof ScaleSet]
+			: typedReadback ? omittedValues[field as keyof UpdateScaleSetParams] : undefined;
+		if (field === 'extra_specs') {
+			if (!isJSONObject(actual) || !isJSONObject(requested)) return 'unknown';
+		} else if (typeof requested === 'number') {
+			if (!Number.isSafeInteger(requested) || !Number.isSafeInteger(actual) ||
+				requested < 0 || (actual as number) < 0 ||
+				(field === 'template_id' && (requested === 0 || actual === 0))) return 'unknown';
+		} else if (typeof requested === 'string') {
+			if (!requested || typeof actual !== 'string' || !actual) return 'unknown';
+		} else if (typeof requested !== 'boolean' || typeof actual !== 'boolean') {
+			return 'unknown';
 		}
-		return field === 'extra_specs'
-			? sameValue(actual, requested)
-			: actual === requested;
+		return sameValue(actual, requested) ? 'match' : 'different';
+	}
+
+	function isJSONObject(value: unknown): value is object {
+		return value !== null && typeof value === 'object' && !Array.isArray(value);
+	}
+
+	function fieldNames(fields: string[]): string {
+		return fields.map(field => field.replaceAll('_', ' ')).join(', ');
 	}
 
 	function sameValue(a: unknown, b: unknown): boolean {
@@ -399,13 +433,19 @@
 						<p class="text-base font-semibold">Update acknowledgement unavailable</p>
 						<p class="mt-1">Read the controller state before trying another change.</p>
 					{:else if updateOutcome === 'unavailable'}
-						<p class="text-base font-semibold">Controller readback unavailable</p>
+						<p class="text-base font-semibold">{unverifiedFields.length ? 'Controller readback incomplete' : 'Controller readback unavailable'}</p>
 						<p class="mt-1">The details below are the last available controller state.</p>
+						{#if unverifiedFields.length}
+							<p class="mt-1">Fields without a usable readback: {fieldNames(unverifiedFields)}.</p>
+						{/if}
+						{#if mismatchedFields.length}
+							<p class="mt-1">Fields with different values: {fieldNames(mismatchedFields)}.</p>
+						{/if}
 					{:else if updateOutcome === 'mismatch'}
 						<p class="text-base font-semibold">{mismatchedFields.length === 1 && mismatchedFields[0] === 'name'
 							? 'Controller name differs from the request'
 							: 'Controller fields differ from the request'}</p>
-						<p class="mt-1">Fields with different values: {mismatchedFields.map(field => field.replaceAll('_', ' ')).join(', ')}.</p>
+						<p class="mt-1">Fields with different values: {fieldNames(mismatchedFields)}.</p>
 						{#if mismatchedFields.includes('name')}
 						<dl class="mt-2 grid gap-2 sm:grid-cols-2">
 							<div class="min-w-0">
@@ -421,7 +461,7 @@
 					{:else if updateOutcome === 'observed'}
 						<p class="text-base font-semibold">{pendingReadback?.expected.name !== undefined && Object.keys(pendingReadback.expected).length === 1
 							? 'Requested name seen in controller readback'
-							: pendingReadback ? 'Requested fields seen in controller readback' : 'Controller state reloaded'}</p>
+							: pendingReadback && Object.keys(pendingReadback.expected).length > 0 ? 'Requested fields seen in controller readback' : 'Controller state reloaded'}</p>
 					{/if}
 					{#if pendingReadback?.acknowledged && updateOutcome !== 'pending'}
 						<p class="mt-1">Update acknowledged by the controller. GitHub routing and runner state have no independent readback on this page.</p>

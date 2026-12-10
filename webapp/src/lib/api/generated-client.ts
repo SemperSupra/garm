@@ -635,6 +635,14 @@ export class GeneratedGarmApiClient {
     return response.data;
   }
 
+  async getScaleSetReadback(id: number): Promise<{ scaleSet: ScaleSet; typedFormat: boolean }> {
+    const response = await this.scaleSetsApi.getScaleSet(id.toString());
+    return {
+      scaleSet: response.data,
+      typedFormat: response.headers['x-garm-scale-set-format'] === 'v1'
+    };
+  }
+
   async updateScaleSet(id: number, params: Partial<CreateScaleSetParams>): Promise<ScaleSet> {
     const response = await this.scaleSetsApi.updateScaleSet(id.toString(), params);
     return response.data;

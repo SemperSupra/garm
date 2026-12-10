@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	gErrors "github.com/cloudbase/garm-provider-common/errors"
+	"github.com/cloudbase/garm/params"
 )
 
 func TestHandleError(t *testing.T) {
@@ -78,5 +79,29 @@ func TestHandleError(t *testing.T) {
 				t.Errorf("expected empty details, got %q", resp.Details)
 			}
 		})
+	}
+}
+
+func TestScaleSetReadbackFormatAndZeroValues(t *testing.T) {
+	w := httptest.NewRecorder()
+	if err := writeScaleSetReadback(w, params.ScaleSet{ID: 124, ScaleSetID: 824, Name: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Result().Header.Get("X-GARM-Scale-Set-Format"); got != "v1" {
+		t.Fatalf("readback format = %q", got)
+	}
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"enabled", "proxy_id", "max_runners", "min_idle_runners"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("zero value %s was expected to be omitted", key)
+		}
+	}
+	for _, key := range []string{"id", "scale_set_id", "name", "enable_shell", "disable_update", "generation", "state", "status_messages"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("readback is missing %s", key)
+		}
 	}
 }

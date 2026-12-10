@@ -95,10 +95,17 @@ func (a *APIController) GetScaleSetByIDHandler(w http.ResponseWriter, r *http.Re
 
 	scaleSet.RunnerBootstrapTimeout = scaleSet.RunnerTimeout()
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(scaleSet); err != nil {
+	if err := writeScaleSetReadback(w, scaleSet); err != nil {
 		slog.With(slog.Any("error", err)).ErrorContext(ctx, "failed to encode response")
 	}
+}
+
+func writeScaleSetReadback(w http.ResponseWriter, scaleSet runnerParams.ScaleSet) error {
+	// The detail client uses this format to interpret fields omitted by Go's
+	// ScaleSet JSON encoder. Other response shapes do not imply zero values.
+	w.Header().Set("X-GARM-Scale-Set-Format", "v1")
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(scaleSet)
 }
 
 // swagger:route DELETE /scalesets/{scalesetID} scalesets DeleteScaleSet
