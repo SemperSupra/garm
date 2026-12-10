@@ -811,6 +811,10 @@ describe('Comprehensive Integration Tests for Scale Sets Page', () => {
 			const { goto } = await import('$app/navigation');
 			const { resolve } = await import('$app/paths');
 			eagerCacheManager.getScaleSets.mockResolvedValue([mockScaleSet]);
+			eagerCache.subscribe.mockImplementation((callback: (state: any) => void) => {
+				callback(createMockCacheState({ scalesets: [mockScaleSet], loaded: { scalesets: true } }));
+				return () => {};
+			});
 			render(ScaleSetsPage);
 
 			const edit = (await screen.findAllByRole('button', { name: /edit/i }))[0];

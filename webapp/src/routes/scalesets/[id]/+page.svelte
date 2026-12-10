@@ -52,7 +52,7 @@
 			scaleSet = { ...observed, instances: observed.instances ?? [] };
 			observedEventRevision = readRevision;
 			if (page.state?.scaleSetEditId === id) {
-				replaceState(page.url, { ...page.state, scaleSetEditId: undefined });
+				replaceState(page.url.href, { ...page.state, scaleSetEditId: undefined });
 				showUpdateModal = eventRevision === readRevision;
 			}
 			
