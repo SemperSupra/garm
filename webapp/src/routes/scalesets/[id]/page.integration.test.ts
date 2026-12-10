@@ -16,7 +16,7 @@ vi.mock('$app/navigation', () => ({
 
 vi.mock('$lib/api/client.js', () => ({
 	garmApi: {
-		getScaleSet: vi.fn(),
+		getScaleSetReadback: vi.fn(),
 		updateScaleSet: vi.fn(),
 		deleteScaleSet: vi.fn(),
 		deleteInstance: vi.fn()
@@ -120,12 +120,12 @@ describe('Scale Set Detail Page Integration Tests', () => {
 		vi.clearAllMocks();
 		const apiModule = await import('$lib/api/client.js');
 		garmApi = apiModule.garmApi;
-		(garmApi.getScaleSet as any).mockResolvedValue(mockScaleSet);
+		(garmApi.getScaleSetReadback as any).mockResolvedValue({ scaleSet: mockScaleSet, typedFormat: false });
 	});
 
 	it('should show loading state initially', async () => {
-		(garmApi.getScaleSet as any).mockImplementation(
-			() => new Promise((resolve) => setTimeout(() => resolve(mockScaleSet), 200))
+		(garmApi.getScaleSetReadback as any).mockImplementation(
+			() => new Promise((resolve) => setTimeout(() => resolve({ scaleSet: mockScaleSet, typedFormat: false }), 200))
 		);
 
 		render(ScaleSetDetailPage);
@@ -194,7 +194,7 @@ describe('Scale Set Detail Page Integration Tests', () => {
 			...mockScaleSet,
 			enabled: false
 		});
-		(garmApi.getScaleSet as any).mockResolvedValue(disabledScaleSet);
+		(garmApi.getScaleSetReadback as any).mockResolvedValue({ scaleSet: disabledScaleSet, typedFormat: false });
 
 		render(ScaleSetDetailPage);
 
@@ -216,7 +216,7 @@ describe('Scale Set Detail Page Integration Tests', () => {
 	});
 
 	it('should handle error state when API fails', async () => {
-		(garmApi.getScaleSet as any).mockRejectedValue(new Error('Failed to load scale set'));
+		(garmApi.getScaleSetReadback as any).mockRejectedValue(new Error('Failed to load scale set'));
 
 		const { container } = render(ScaleSetDetailPage);
 

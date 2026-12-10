@@ -58,22 +58,20 @@
 	let selectedInstance: Instance | null = null;
 	let unsubscribeWebsocket: (() => void) | null = null;
 
-	$: scaleSetId = parseInt(page.params.id || '0');
+	// The controller route accepts unsigned 32-bit decimal IDs.
+	$: scaleSetId = /^[0-9]+$/.test(page.params.id ?? '') ? Number(page.params.id) : 0;
 
 	async function loadScaleSet() {
-		if (!scaleSetId || isNaN(scaleSetId)) return;
-		
 		try {
+			if (!Number.isSafeInteger(scaleSetId) || scaleSetId <= 0 || scaleSetId > 0xffffffff) {
+				throw new Error('Invalid Scale Set ID.');
+			}
 			loading = true;
 			error = '';
 			const id = scaleSetId;
 			const readRevision = eventRevision;
 			const readStreamRevision = streamRevision;
-			const observed = await garmApi.getScaleSet(id);
-			if (observed.id !== id) {
-				throw new Error('The controller returned a different Scale Set ID.');
-			}
-			scaleSet = { ...observed, instances: observed.instances ?? [] };
+			scaleSet = await readScaleSet(id);
 			observedEventRevision = readRevision;
 			observedStreamRevision = readStreamRevision;
 			if (page.state?.scaleSetEditId === id) {
@@ -130,26 +128,14 @@
 		mismatchedFields = [];
 		unverifiedFields = [];
 		try {
-			const { scaleSet: observed, typedFormat } = await garmApi.getScaleSetReadback(target.id);
-			if (observed.id !== target.id) {
-				throw new Error('The controller returned a different Scale Set ID.');
-			}
-			if (target.githubId !== undefined && observed.scale_set_id !== target.githubId) {
-				throw new Error('The controller reports a different GitHub Scale Set ID.');
-			}
+			const observed = await readScaleSet(target.id, target.githubId);
 			if (streamRevision !== readStreamRevision) {
 				updateOutcome = pendingReadback ? 'unavailable' : null;
 				return;
 			}
-			if (typeof observed.name !== 'string' || !observed.name) {
-				throw new Error('The controller did not return a Scale Set name.');
-			}
-			const typedReadback = typedFormat && typeof observed.disable_update === 'boolean' &&
-				typeof observed.enable_shell === 'boolean' && typeof observed.state === 'string' &&
-				Number.isSafeInteger(observed.generation) && Object.hasOwn(observed, 'status_messages');
 			const unknownFields: string[] = [];
 			for (const [field, requested] of Object.entries(target.expected)) {
-				const result = compareField(observed, typedReadback, field, requested);
+				const result = compareField(observed, field, requested);
 				if (result === 'unknown') unknownFields.push(field);
 				if (result === 'different') mismatchedFields = [...mismatchedFields, field];
 			}
@@ -158,7 +144,7 @@
 				updateOutcome = 'unavailable';
 				return;
 			}
-			scaleSet = { ...observed, instances: observed.instances ?? [] };
+			scaleSet = observed;
 			observedEventRevision = readRevision;
 			observedStreamRevision = readStreamRevision;
 			updateOutcome = mismatchedFields.length ? 'mismatch' : initial ? null : 'observed';
@@ -173,11 +159,34 @@
 		enabled: false, proxy_id: 0, min_idle_runners: 0, max_runners: 0
 	};
 
-	function compareField(observed: ScaleSet, typedReadback: boolean, field: string, requested: unknown) {
+	async function readScaleSet(id: number, githubId?: number): Promise<ScaleSet> {
+		const { scaleSet: observed, typedFormat } = await garmApi.getScaleSetReadback(id);
+		if (observed.id !== id) {
+			throw new Error('The controller returned a different Scale Set ID.');
+		}
+		if (observed.scale_set_id !== undefined &&
+			(!Number.isSafeInteger(observed.scale_set_id) || observed.scale_set_id <= 0)) {
+			throw new Error('The controller returned an invalid GitHub Scale Set ID.');
+		}
+		if (githubId !== undefined && observed.scale_set_id !== githubId) {
+			throw new Error('The controller reports a different GitHub Scale Set ID.');
+		}
+		if (typeof observed.name !== 'string' || !observed.name) {
+			throw new Error('The controller did not return a Scale Set name.');
+		}
+		const typedReadback = typedFormat && typeof observed.disable_update === 'boolean' &&
+			typeof observed.enable_shell === 'boolean' && typeof observed.state === 'string' &&
+			Number.isSafeInteger(observed.generation) && Object.hasOwn(observed, 'status_messages');
+		return {
+			...(typedReadback ? omittedValues : {}),
+			...observed,
+			instances: observed.instances ?? []
+		};
+	}
+
+	function compareField(observed: ScaleSet, field: string, requested: unknown) {
 		const key = field === 'runner_group' ? 'github-runner-group' : field;
-		const actual = Object.hasOwn(observed, key)
-			? observed[key as keyof ScaleSet]
-			: typedReadback ? omittedValues[field as keyof UpdateScaleSetParams] : undefined;
+		const actual = observed[key as keyof ScaleSet];
 		if (field === 'extra_specs') {
 			if (!isJSONObject(actual) || !isJSONObject(requested)) return 'unknown';
 		} else if (typeof requested === 'number') {
