@@ -1,4 +1,5 @@
 import { writable, get } from 'svelte/store';
+import { authStore } from './auth.js';
 
 // Event types that match the websocket API
 export type EntityType =
@@ -61,6 +62,7 @@ function createWebSocketStore() {
 	let maxReconnectInterval = 30000; // Max 30 seconds
 	let reconnectTimeout: number | null = null;
 	let currentFilters: EventFilter[] = [];
+	let authenticated = false;
 	let manuallyDisconnected = false;
 
 	// Event callbacks organized by entity type
@@ -73,6 +75,7 @@ function createWebSocketStore() {
 	}
 
 	function connect() {
+		if (!authenticated) return;
 		if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
 			return;
 		}
@@ -84,17 +87,19 @@ function createWebSocketStore() {
 			const wsUrl = getWebSocketUrl();
 			
 			// Use cookie authentication - no need for Bearer token in protocol
-			ws = new WebSocket(wsUrl);
+			const socket = new WebSocket(wsUrl);
+			ws = socket;
 
 			// Set connection timeout
 			const connectionTimeout = setTimeout(() => {
-				if (ws && ws.readyState === WebSocket.CONNECTING) {
-					ws.close();
+				if (ws === socket && socket.readyState === WebSocket.CONNECTING) {
+					socket.close();
 				}
 			}, 10000); // 10 second timeout
 
-			ws.onopen = () => {
+			socket.onopen = () => {
 				clearTimeout(connectionTimeout);
+				if (ws !== socket) return;
 				reconnectAttempts = 0;
 				reconnectInterval = baseReconnectInterval;
 				
@@ -105,10 +110,10 @@ function createWebSocketStore() {
 					sendFilters(currentFilters);
 				}
 
-				// Setup heartbeat (currently no-op, but ready for future use)
-				};
+			};
 
-			ws.onmessage = (event) => {
+			socket.onmessage = (event) => {
+				if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
 				try {
 					const data = JSON.parse(event.data);
 
@@ -129,10 +134,11 @@ function createWebSocketStore() {
 				}
 			};
 
-			ws.onclose = (event) => {
+			socket.onclose = (event) => {
 				clearTimeout(connectionTimeout);
+				if (ws !== socket) return;
+				ws = null;
 					
-				const wasManualDisconnect = event.code === 1000 && manuallyDisconnected;
 				const errorMessage = event.code !== 1000 ? `Connection closed: ${event.reason || 'Unknown reason'}` : null;
 				
 				update(state => ({ 
@@ -142,15 +148,13 @@ function createWebSocketStore() {
 					error: errorMessage
 				}));
 
-				// Attempt to reconnect unless it was explicitly a manual disconnect
-				// This includes server restarts that result in clean closes (code 1000)
-				if (!wasManualDisconnect) {
-					scheduleReconnect();
-				}
+				// Server restarts can result in a clean close.
+				scheduleReconnect();
 			};
 
-			ws.onerror = () => {
+			socket.onerror = () => {
 				clearTimeout(connectionTimeout);
+				if (ws !== socket) return;
 
 				update(state => ({
 					...state,
@@ -176,7 +180,7 @@ function createWebSocketStore() {
 
 
 	function scheduleReconnect() {
-		if (manuallyDisconnected) {
+		if (!authenticated || manuallyDisconnected) {
 			return;
 		}
 
@@ -195,7 +199,7 @@ function createWebSocketStore() {
 		const actualInterval = Math.min(reconnectInterval, maxReconnectInterval);
 
 		reconnectTimeout = window.setTimeout(() => {
-			if (!manuallyDisconnected) {
+			if (authenticated && !manuallyDisconnected) {
 				connect();
 				// Exponential backoff with jitter to avoid thundering herd
 				const jitter = Math.random() * 1000; // 0-1 second jitter
@@ -215,7 +219,7 @@ function createWebSocketStore() {
 		}
 	}
 
-	function disconnect() {
+	function stopConnection() {
 		manuallyDisconnected = true;
 		
 		if (reconnectTimeout) {
@@ -223,14 +227,9 @@ function createWebSocketStore() {
 			reconnectTimeout = null;
 		}
 
-		if (ws) {
-			ws.close(1000, 'Manual disconnect');
-			ws = null;
-		}
-
-		// Clear all callbacks
-		eventCallbacks.clear();
-		currentFilters = [];
+		const socket = ws;
+		ws = null;
+		if (socket) socket.close(1000, 'Manual disconnect');
 
 		update(state => ({ 
 			...state, 
@@ -241,12 +240,18 @@ function createWebSocketStore() {
 		}));
 	}
 
+	function disconnect() {
+		eventCallbacks.clear();
+		currentFilters = [];
+		stopConnection();
+	}
+
 	// Handle network connectivity changes
 	function handleNetworkChange() {
-		if (navigator.onLine && !manuallyDisconnected) {
+		if (navigator.onLine && authenticated && !manuallyDisconnected) {
 			// Delay reconnection slightly to allow network to stabilize
 			setTimeout(() => {
-				if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+				if (authenticated && !manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
 					reconnectAttempts = 0; // Reset attempts on network recovery
 					reconnectInterval = baseReconnectInterval;
 					connect();
@@ -259,13 +264,13 @@ function createWebSocketStore() {
 	if (typeof window !== 'undefined') {
 		window.addEventListener('online', handleNetworkChange);
 		window.addEventListener('offline', () => {
-			update(state => ({ ...state, error: 'Network offline' }));
+			if (authenticated) update(state => ({ ...state, error: 'Network offline' }));
 		});
 
 		// Periodic check to ensure connection is maintained
 		setInterval(() => {
 			// Always maintain connection unless manually disconnected
-			if (!manuallyDisconnected) {
+			if (authenticated && !manuallyDisconnected) {
 				// If we should be connected but aren't, attempt to reconnect
 				if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
 					connect();
@@ -333,10 +338,13 @@ function createWebSocketStore() {
 		};
 	}
 
-	// Auto-connect when store is created (browser environment only)
 	if (typeof window !== 'undefined') {
-		// Connect immediately
-		connect();
+		authStore.subscribe(({ isAuthenticated }) => {
+			if (authenticated === isAuthenticated) return;
+			authenticated = isAuthenticated;
+			if (authenticated) connect();
+			else stopConnection();
+		});
 	}
 
 	return {

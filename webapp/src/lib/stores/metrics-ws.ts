@@ -1,4 +1,5 @@
 import { writable, readonly } from 'svelte/store';
+import { authStore } from './auth.js';
 
 export type MetricsConnectionState = 'connecting' | 'connected' | 'disconnected';
 
@@ -52,7 +53,7 @@ const snapshotReceiptTimeout = 15000;
 
 function createMetricsStore() {
 	const { subscribe, set } = writable<MetricsSnapshot | null>(null);
-	const connectionState = writable<MetricsConnectionState>('connecting');
+	const connectionState = writable<MetricsConnectionState>('disconnected');
 
 	let ws: WebSocket | null = null;
 	let reconnectAttempts = 0;
@@ -61,6 +62,7 @@ function createMetricsStore() {
 	let reconnectInterval = 1000;
 	let maxReconnectInterval = 30000;
 	let reconnectTimeout: number | null = null;
+	let authenticated = false;
 	let manuallyDisconnected = false;
 	let snapshotTimeout: number | null = null;
 	let snapshotVersion = 0;
@@ -81,6 +83,7 @@ function createMetricsStore() {
 	}
 
 	function connect() {
+		if (!authenticated) return;
 		if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
 			return;
 		}
@@ -156,7 +159,7 @@ function createMetricsStore() {
 	}
 
 	function scheduleReconnect() {
-		if (manuallyDisconnected) {
+		if (!authenticated || manuallyDisconnected) {
 			return;
 		}
 
@@ -175,7 +178,7 @@ function createMetricsStore() {
 
 		reconnectTimeout = window.setTimeout(() => {
 			reconnectTimeout = null;
-			if (!manuallyDisconnected) {
+			if (authenticated && !manuallyDisconnected) {
 				connect();
 				const jitter = Math.random() * 1000;
 				reconnectInterval = Math.min(reconnectInterval * 1.5 + jitter, maxReconnectInterval);
@@ -201,9 +204,9 @@ function createMetricsStore() {
 	// Handle network connectivity changes
 	if (typeof window !== 'undefined') {
 		window.addEventListener('online', () => {
-			if (!manuallyDisconnected) {
+			if (authenticated && !manuallyDisconnected) {
 				setTimeout(() => {
-					if (!manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
+					if (authenticated && !manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
 						reconnectAttempts = 0;
 						reconnectInterval = baseReconnectInterval;
 						connect();
@@ -214,15 +217,19 @@ function createMetricsStore() {
 
 		// Periodic connection check
 		setInterval(() => {
-			if (!manuallyDisconnected) {
+			if (authenticated && !manuallyDisconnected) {
 				if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
 					connect();
 				}
 			}
 		}, 10000);
 
-		// Auto-connect
-		connect();
+		authStore.subscribe(({ isAuthenticated }) => {
+			if (authenticated === isAuthenticated) return;
+			authenticated = isAuthenticated;
+			if (authenticated) connect();
+			else disconnect();
+		});
 	}
 
 	return {
