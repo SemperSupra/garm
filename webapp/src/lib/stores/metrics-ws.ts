@@ -62,6 +62,7 @@ function createMetricsStore() {
 	let reconnectInterval = 1000;
 	let maxReconnectInterval = 30000;
 	let reconnectTimeout: number | null = null;
+	let networkRecoveryTimeout: number | null = null;
 	let authenticated = false;
 	let manuallyDisconnected = false;
 	let snapshotTimeout: number | null = null;
@@ -194,6 +195,10 @@ function createMetricsStore() {
 			clearTimeout(reconnectTimeout);
 			reconnectTimeout = null;
 		}
+		if (networkRecoveryTimeout !== null) {
+			clearTimeout(networkRecoveryTimeout);
+			networkRecoveryTimeout = null;
+		}
 
 		const socket = ws;
 		ws = null;
@@ -205,7 +210,9 @@ function createMetricsStore() {
 	if (typeof window !== 'undefined') {
 		window.addEventListener('online', () => {
 			if (authenticated && !manuallyDisconnected) {
-				setTimeout(() => {
+				if (networkRecoveryTimeout !== null) clearTimeout(networkRecoveryTimeout);
+				networkRecoveryTimeout = window.setTimeout(() => {
+					networkRecoveryTimeout = null;
 					if (authenticated && !manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
 						reconnectAttempts = 0;
 						reconnectInterval = baseReconnectInterval;

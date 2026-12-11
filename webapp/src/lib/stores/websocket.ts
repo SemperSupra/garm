@@ -61,6 +61,7 @@ function createWebSocketStore() {
 	let reconnectInterval = 1000; // Current interval
 	let maxReconnectInterval = 30000; // Max 30 seconds
 	let reconnectTimeout: number | null = null;
+	let networkRecoveryTimeout: number | null = null;
 	let currentFilters: EventFilter[] = [];
 	let authenticated = false;
 	let manuallyDisconnected = false;
@@ -226,6 +227,10 @@ function createWebSocketStore() {
 			clearTimeout(reconnectTimeout);
 			reconnectTimeout = null;
 		}
+		if (networkRecoveryTimeout !== null) {
+			clearTimeout(networkRecoveryTimeout);
+			networkRecoveryTimeout = null;
+		}
 
 		const socket = ws;
 		ws = null;
@@ -250,7 +255,9 @@ function createWebSocketStore() {
 	function handleNetworkChange() {
 		if (navigator.onLine && authenticated && !manuallyDisconnected) {
 			// Delay reconnection slightly to allow network to stabilize
-			setTimeout(() => {
+			if (networkRecoveryTimeout !== null) clearTimeout(networkRecoveryTimeout);
+			networkRecoveryTimeout = window.setTimeout(() => {
+				networkRecoveryTimeout = null;
 				if (authenticated && !manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
 					reconnectAttempts = 0; // Reset attempts on network recovery
 					reconnectInterval = baseReconnectInterval;

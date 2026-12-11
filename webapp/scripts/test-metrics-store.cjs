@@ -139,6 +139,22 @@ for (const [name, endpoint] of [['metricsStore', 'metrics'], ['websocketStore', 
     f.setAuthenticated(true);
     assert.equal(f.sockets.length, 2);
   });
+
+  test(`${endpoint}: an old online callback cannot reconnect a new session early`, () => {
+    const f = fixture(name);
+    f.sockets[0].open();
+    f.listeners.get('online')();
+    f.setAuthenticated(false);
+    f.setAuthenticated(true);
+    f.sockets[1].open();
+    f.advance(1900);
+    f.sockets[1].remoteClose();
+
+    f.advance(100);
+    assert.equal(f.sockets.length, 2);
+    f.advance(900);
+    assert.equal(f.sockets.length, 3);
+  });
 }
 
 test('events: a listener registered before sign-in receives events only after sign-in', () => {
