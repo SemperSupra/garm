@@ -29,7 +29,7 @@
 		metricsConnection = state;
 	});
 
-	$: metricsConnected = $metricsStore !== null;
+	$: metricsConnected = metricsConnection === 'connected' && $metricsStore !== null;
 
 	$: {
 		if (!controllerInfo || $eagerCache.loaded.controllerInfo) {
@@ -339,7 +339,7 @@
 
 	<!-- Connection Status Banner -->
 	{#if !metricsConnected}
-		<div class="rounded-lg border px-4 py-3 flex items-center space-x-3 {metricsConnection === 'connecting' ? 'bg-yellow-50 border-yellow-200 dark:bg-yellow-900/20 dark:border-yellow-700' : 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-700'}">
+		<div role="status" class="rounded-lg border px-4 py-3 flex items-center space-x-3 {metricsConnection === 'connecting' ? 'bg-yellow-50 border-yellow-200 dark:bg-yellow-900/20 dark:border-yellow-700' : 'bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-700'}">
 			{#if metricsConnection === 'connecting'}
 				<svg class="w-5 h-5 text-yellow-500 dark:text-yellow-400 animate-spin flex-shrink-0" fill="none" viewBox="0 0 24 24">
 					<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -352,7 +352,11 @@
 				</svg>
 				<div>
 					<p class="text-sm font-medium text-red-700 dark:text-red-300">Live metrics unavailable</p>
-					<p class="text-xs text-red-600 dark:text-red-400">WebSocket connection lost. Dashboard data may be stale. Reconnecting automatically...</p>
+					{#if metricsConnection === 'connected'}
+						<p class="text-xs text-red-600 dark:text-red-400">WebSocket connected, but no recent metrics snapshot has been received. Dashboard data may be stale.</p>
+					{:else}
+						<p class="text-xs text-red-600 dark:text-red-400">WebSocket connection lost. Dashboard data may be stale. Reconnecting automatically...</p>
+					{/if}
 				</div>
 			{/if}
 		</div>
