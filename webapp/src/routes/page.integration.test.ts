@@ -318,6 +318,38 @@ describe('Dashboard Page Integration Tests', () => {
 			});
 		});
 
+		it('should not treat cached metrics as evidence of connectivity', async () => {
+			connectionStateValue = writable<string>('disconnected');
+			const { container } = render(DashboardPage);
+			await waitFor(() => {
+				expect(screen.getByText('Live metrics unavailable')).toBeInTheDocument();
+				expect(container.querySelector('.grid.grid-cols-2')?.classList.contains('opacity-50')).toBe(true);
+			});
+		});
+
+		it('should distinguish an open transport with no recent snapshot', async () => {
+			metricsStoreValue = writable<MetricsSnapshot | null>(null);
+			const { container } = render(DashboardPage);
+			await waitFor(() => {
+				expect(screen.getByText(/WebSocket connected, but no recent metrics snapshot/)).toBeInTheDocument();
+				expect(container.querySelector('.grid.grid-cols-2')?.classList.contains('opacity-50')).toBe(true);
+			});
+		});
+
+		it('should require a new snapshot after reconnection', async () => {
+			render(DashboardPage);
+			connectionStateValue.set('disconnected');
+			metricsStoreValue.set(null);
+			connectionStateValue.set('connected');
+			await waitFor(() => {
+				expect(screen.getByText(/WebSocket connected, but no recent metrics snapshot/)).toBeInTheDocument();
+			});
+			metricsStoreValue.set(mockSnapshot);
+			await waitFor(() => {
+				expect(screen.queryByText('Live metrics unavailable')).not.toBeInTheDocument();
+			});
+		});
+
 		it('should gray out live data sections when not connected', async () => {
 			metricsStoreValue = writable<MetricsSnapshot | null>(null);
 			connectionStateValue = writable<string>('disconnected');
