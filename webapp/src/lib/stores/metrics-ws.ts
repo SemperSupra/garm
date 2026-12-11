@@ -46,6 +46,10 @@ export interface MetricsSnapshot {
 	scale_sets: MetricsScaleSet[];
 }
 
+// The server publishes a snapshot every 5 seconds. This is a client receipt
+// deadline, not proof of the age of the server cache.
+const snapshotReceiptTimeout = 15000;
+
 function createMetricsStore() {
 	const { subscribe, set } = writable<MetricsSnapshot | null>(null);
 	const connectionState = writable<MetricsConnectionState>('connecting');
@@ -58,6 +62,17 @@ function createMetricsStore() {
 	let maxReconnectInterval = 30000;
 	let reconnectTimeout: number | null = null;
 	let manuallyDisconnected = false;
+	let snapshotTimeout: number | null = null;
+	let snapshotVersion = 0;
+
+	function clearSnapshot() {
+		snapshotVersion++;
+		if (snapshotTimeout !== null) {
+			clearTimeout(snapshotTimeout);
+			snapshotTimeout = null;
+		}
+		set(null);
+	}
 
 	function getWebSocketUrl(): string {
 		const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -71,49 +86,71 @@ function createMetricsStore() {
 		}
 
 		manuallyDisconnected = false;
+		if (reconnectTimeout !== null) {
+			clearTimeout(reconnectTimeout);
+			reconnectTimeout = null;
+		}
+		clearSnapshot();
 		connectionState.set('connecting');
+		ws = null;
 
 		try {
-			ws = new WebSocket(getWebSocketUrl());
+			const socket = new WebSocket(getWebSocketUrl());
+			ws = socket;
 
 			const connectionTimeout = setTimeout(() => {
-				if (ws && ws.readyState === WebSocket.CONNECTING) {
-					ws.close();
+				if (ws === socket && socket.readyState === WebSocket.CONNECTING) {
+					socket.close();
 				}
 			}, 10000);
 
-			ws.onopen = () => {
+			socket.onopen = () => {
 				clearTimeout(connectionTimeout);
+				if (ws !== socket) return;
 				reconnectAttempts = 0;
 				reconnectInterval = baseReconnectInterval;
 				connectionState.set('connected');
 			};
 
-			ws.onmessage = (event) => {
+			socket.onmessage = (event) => {
+				if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
 				try {
 					const data: MetricsSnapshot = JSON.parse(event.data);
+					if (!data || !Array.isArray(data.entities) || !Array.isArray(data.pools) || !Array.isArray(data.scale_sets)) {
+						throw new Error('Invalid metrics snapshot envelope');
+					}
+					if (snapshotTimeout !== null) clearTimeout(snapshotTimeout);
+					const version = ++snapshotVersion;
+					snapshotTimeout = window.setTimeout(() => {
+						if (ws === socket && version === snapshotVersion) clearSnapshot();
+					}, snapshotReceiptTimeout);
 					set(data);
-				} catch (err) {
-					console.error('[MetricsWS] Error parsing message:', err);
+				} catch {
+					clearSnapshot();
+					console.error('[MetricsWS] Invalid snapshot');
 				}
 			};
 
-			ws.onclose = (event) => {
+			function retireSocket() {
 				clearTimeout(connectionTimeout);
+				if (ws !== socket) return;
+				ws = null;
+				clearSnapshot();
 				connectionState.set('disconnected');
-				const wasManualDisconnect = event.code === 1000 && manuallyDisconnected;
-				if (!wasManualDisconnect) {
-					scheduleReconnect();
-				}
-			};
+				scheduleReconnect();
+			}
 
-			ws.onerror = () => {
-				connectionState.set('disconnected');
-				if (!manuallyDisconnected) {
-					scheduleReconnect();
+			socket.onclose = retireSocket;
+			socket.onerror = () => {
+				if (ws !== socket) return;
+				retireSocket();
+				if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+					socket.close();
 				}
 			};
 		} catch (err) {
+			connectionState.set('disconnected');
+			scheduleReconnect();
 			console.error('[MetricsWS] Failed to connect:', err);
 		}
 	}
@@ -123,7 +160,7 @@ function createMetricsStore() {
 			return;
 		}
 
-		if (reconnectTimeout) {
+		if (reconnectTimeout !== null) {
 			clearTimeout(reconnectTimeout);
 		}
 
@@ -137,6 +174,7 @@ function createMetricsStore() {
 		const actualInterval = Math.min(reconnectInterval, maxReconnectInterval);
 
 		reconnectTimeout = window.setTimeout(() => {
+			reconnectTimeout = null;
 			if (!manuallyDisconnected) {
 				connect();
 				const jitter = Math.random() * 1000;
@@ -149,17 +187,15 @@ function createMetricsStore() {
 		manuallyDisconnected = true;
 		connectionState.set('disconnected');
 
-		if (reconnectTimeout) {
+		if (reconnectTimeout !== null) {
 			clearTimeout(reconnectTimeout);
 			reconnectTimeout = null;
 		}
 
-		if (ws) {
-			ws.close(1000, 'Manual disconnect');
-			ws = null;
-		}
-
-		set(null);
+		const socket = ws;
+		ws = null;
+		clearSnapshot();
+		if (socket) socket.close(1000, 'Manual disconnect');
 	}
 
 	// Handle network connectivity changes
@@ -167,7 +203,7 @@ function createMetricsStore() {
 		window.addEventListener('online', () => {
 			if (!manuallyDisconnected) {
 				setTimeout(() => {
-					if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+					if (!manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
 						reconnectAttempts = 0;
 						reconnectInterval = baseReconnectInterval;
 						connect();
@@ -179,7 +215,7 @@ function createMetricsStore() {
 		// Periodic connection check
 		setInterval(() => {
 			if (!manuallyDisconnected) {
-				if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+				if (!manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
 					connect();
 				}
 			}
