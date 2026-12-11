@@ -215,7 +215,7 @@ function createMetricsStore() {
 		// Periodic connection check
 		setInterval(() => {
 			if (!manuallyDisconnected) {
-				if (!manuallyDisconnected && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
+				if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
 					connect();
 				}
 			}
