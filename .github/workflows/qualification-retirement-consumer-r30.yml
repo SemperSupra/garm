@@ -1,0 +1,30 @@
+name: Retirement consumer contract
+on:
+  push:
+    branches: [qualification/retirement-consumer-r30-20261215]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Synthetic consumer controls
+        env:
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go version
+          git rev-parse HEAD
+          git hash-object runner/pool/retirement_inventory_contract_test.go
+          test -z "$(gofmt -l runner/pool/retirement_inventory_contract_test.go)"
+          go test -mod=vendor -tags testing -race -v -count=3 -timeout=90s -run '^TestOrphanCleanupInventoryResult$' ./runner/pool
+          go vet -mod=vendor -tags testing ./runner/pool
