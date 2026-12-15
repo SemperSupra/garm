@@ -149,3 +149,62 @@ func TestRunnerReadContractList(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerReadContractIdleEvidence(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		want       params.RunnerStatus
+		invalid    bool
+	}{
+		{"online_idle", `{"id":42,"name":"runner-a","status":"online","busy":false}`, params.RunnerIdle, false},
+		{"online_busy", `{"id":42,"name":"runner-a","status":"online","busy":true}`, params.RunnerActive, false},
+		{"explicit_idle", `{"id":42,"name":"runner-a","status":"idle","busy":false}`, params.RunnerIdle, false},
+		{"offline_unknown_busy", `{"id":42,"name":"runner-a","status":"offline"}`, params.RunnerOffline, false},
+		{"online_missing_busy", `{"id":42,"name":"runner-a","status":"online"}`, "", true},
+		{"online_null_busy", `{"id":42,"name":"runner-a","status":"online","busy":null}`, "", true},
+		{"idle_missing_busy", `{"id":42,"name":"runner-a","status":"idle"}`, "", true},
+		{"idle_null_busy", `{"id":42,"name":"runner-a","status":"idle","busy":null}`, "", true},
+		{"idle_busy_conflict", `{"id":42,"name":"runner-a","status":"idle","busy":true}`, "", true},
+		{"duplicate_busy", `{"id":42,"name":"runner-a","status":"online","busy":true,"busy":false}`, "", true},
+		{"escaped_duplicate_busy", `{"id":42,"name":"runner-a","status":"online","busy":true,"b\u0075sy":false}`, "", true},
+		{"case_alias_busy", `{"id":42,"name":"runner-a","status":"online","Busy":false}`, "", true},
+		{"duplicate_status", `{"id":42,"name":"runner-a","status":"active","status":"online","busy":false}`, "", true},
+		{"case_alias_status", `{"id":42,"name":"runner-a","Status":"online","busy":false}`, "", true},
+		{"duplicate_id", `{"id":43,"id":42,"name":"runner-a","status":"online","busy":false}`, "", true},
+		{"case_alias_name", `{"id":42,"Name":"runner-a","status":"online","busy":false}`, "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assertStatus := func(t *testing.T, got params.RunnerReference, err error) {
+				t.Helper()
+				if tt.invalid {
+					require.Error(t, err)
+					require.NotErrorIs(t, err, runnerErrors.ErrNotFound)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tt.want, got.GetStatus())
+			}
+			t.Run("numeric", func(t *testing.T) {
+				got, err := runnerReadFixture(t, tt.body, "").GetRunner(context.Background(), 42)
+				assertStatus(t, got, err)
+			})
+			list := fmt.Sprintf(`{"count":1,"value":[%s]}`, tt.body)
+			t.Run("name", func(t *testing.T) {
+				got, err := runnerReadFixture(t, list, "runner-a").GetRunnerByName(context.Background(), "runner-a")
+				assertStatus(t, got, err)
+			})
+			t.Run("list", func(t *testing.T) {
+				got, err := runnerReadFixture(t, list, "").ListAllRunners(context.Background())
+				if tt.invalid {
+					require.Empty(t, got.RunnerReferences)
+					require.Error(t, err)
+					require.NotErrorIs(t, err, runnerErrors.ErrNotFound)
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, got.RunnerReferences, 1)
+				assertStatus(t, got.RunnerReferences[0], nil)
+			})
+		})
+	}
+}

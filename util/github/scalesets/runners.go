@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	runnerErrors "github.com/cloudbase/garm-provider-common/errors"
 	"github.com/cloudbase/garm/params"
@@ -94,9 +95,13 @@ func (s *ScaleSetClient) GetRunner(ctx context.Context, runnerID int64) (_ param
 	}
 	defer resp.Body.Close()
 
-	var runnerReference params.RunnerReference
-	if err := json.NewDecoder(resp.Body).Decode(&runnerReference); err != nil {
+	var raw json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
 		return params.RunnerReference{}, fmt.Errorf("failed to decode response: %w", err)
+	}
+	runnerReference, err := decodeRunnerReference(raw)
+	if err != nil {
+		return params.RunnerReference{}, err
 	}
 	if runnerID <= 0 || runnerReference.ID != runnerID || runnerReference.Name == "" {
 		return params.RunnerReference{}, fmt.Errorf("runner response does not match requested identity")
@@ -127,13 +132,66 @@ func (s *ScaleSetClient) ListAllRunners(ctx context.Context) (_ params.RunnerRef
 	return decodeRunnerReferenceList(resp.Body)
 }
 
+// decodeRunnerReference refuses ambiguous top-level identity/status fields.
+// A missing or null busy value is not evidence that an online runner is idle.
+func decodeRunnerReference(raw json.RawMessage) (params.RunnerReference, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	token, err := dec.Token()
+	if err != nil || token != json.Delim('{') {
+		return params.RunnerReference{}, fmt.Errorf("runner response is not an object")
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return params.RunnerReference{}, fmt.Errorf("failed to decode runner response key: %w", err)
+		}
+		key, ok := token.(string)
+		if !ok {
+			return params.RunnerReference{}, fmt.Errorf("invalid runner response key")
+		}
+		if _, ok := seen[key]; ok {
+			return params.RunnerReference{}, fmt.Errorf("runner response repeats a field")
+		}
+		seen[key] = struct{}{}
+		switch strings.ToLower(key) {
+		case "id", "name", "status", "busy":
+			if key != strings.ToLower(key) {
+				return params.RunnerReference{}, fmt.Errorf("runner response has ambiguous field spelling")
+			}
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return params.RunnerReference{}, fmt.Errorf("failed to decode runner response field: %w", err)
+		}
+	}
+	var wire struct {
+		params.RunnerReference
+		Busy *bool `json:"busy"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return params.RunnerReference{}, fmt.Errorf("failed to decode response: %w", err)
+	}
+	status, _ := wire.Status.(string)
+	if (status == string(params.RunnerOnline) || status == string(params.RunnerIdle)) && wire.Busy == nil {
+		return params.RunnerReference{}, fmt.Errorf("runner response lacks explicit busy state")
+	}
+	if wire.Busy != nil {
+		wire.RunnerReference.Busy = *wire.Busy
+		if status == string(params.RunnerIdle) && *wire.Busy {
+			return params.RunnerReference{}, fmt.Errorf("runner response has contradictory idle and busy state")
+		}
+	}
+	return wire.RunnerReference, nil
+}
+
 // decodeRunnerReferenceList checks the declared response cardinality and identity
 // before consumers index results or infer absence. It cannot establish freshness
 // or completeness of a well-formed server response.
 func decodeRunnerReferenceList(body io.Reader) (params.RunnerReferenceList, error) {
 	var wire struct {
-		Count *int                     `json:"count"`
-		Value []params.RunnerReference `json:"value"`
+		Count *int              `json:"count"`
+		Value []json.RawMessage `json:"value"`
 	}
 	if err := json.NewDecoder(body).Decode(&wire); err != nil {
 		return params.RunnerReferenceList{}, fmt.Errorf("failed to decode response: %w", err)
@@ -144,7 +202,12 @@ func decodeRunnerReferenceList(body io.Reader) (params.RunnerReferenceList, erro
 
 	ids := make(map[int64]struct{}, len(wire.Value))
 	names := make(map[string]struct{}, len(wire.Value))
-	for _, runner := range wire.Value {
+	runners := make([]params.RunnerReference, 0, len(wire.Value))
+	for _, raw := range wire.Value {
+		runner, err := decodeRunnerReference(raw)
+		if err != nil {
+			return params.RunnerReferenceList{}, err
+		}
 		if runner.ID <= 0 || runner.Name == "" {
 			return params.RunnerReferenceList{}, fmt.Errorf("runner response has invalid identity")
 		}
@@ -156,10 +219,11 @@ func decodeRunnerReferenceList(body io.Reader) (params.RunnerReferenceList, erro
 		}
 		ids[runner.ID] = struct{}{}
 		names[runner.Name] = struct{}{}
+		runners = append(runners, runner)
 	}
 
 	return params.RunnerReferenceList{
-		Count: *wire.Count, RunnerReferences: wire.Value,
+		Count: *wire.Count, RunnerReferences: runners,
 	}, nil
 }
 
