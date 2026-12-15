@@ -128,6 +128,7 @@ func TestRunnerReadContractList(t *testing.T) {
 		valid      bool
 	}{
 		{"empty", `{"count":0,"value":[]}`, true},
+		{"unknown_nested_field_and_trailing_space", `{"extra":{"nested":[true,null,{},1e1000]},"value":[],"count":0}` + "  \n", true},
 		{"matching", `{"count":2,"value":[{"id":42,"name":"runner-a"},{"id":43,"name":"runner-b"}]}`, true},
 		{"truncated", `{"count":2,"value":[{"id":42,"name":"runner-a"}]}`, false},
 		{"negative_count", `{"count":-1,"value":[]}`, false},
