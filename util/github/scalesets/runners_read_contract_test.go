@@ -68,6 +68,7 @@ func TestRunnerReadContractNumeric(t *testing.T) {
 		{"missing_id", `{"name":"runner-a"}`, false},
 		{"missing_name", `{"id":42}`, false},
 		{"null", `null`, false},
+		{"trailing_document", `{"id":42,"name":"runner-a"} {}`, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := runnerReadFixture(t, tt.body, "").GetRunner(context.Background(), 42)
@@ -127,6 +128,7 @@ func TestRunnerReadContractList(t *testing.T) {
 		valid      bool
 	}{
 		{"empty", `{"count":0,"value":[]}`, true},
+		{"unknown_nested_field_and_trailing_space", `{"extra":{"nested":[true,null,{},1e1000]},"value":[],"count":0}` + "  \n", true},
 		{"matching", `{"count":2,"value":[{"id":42,"name":"runner-a"},{"id":43,"name":"runner-b"}]}`, true},
 		{"truncated", `{"count":2,"value":[{"id":42,"name":"runner-a"}]}`, false},
 		{"negative_count", `{"count":-1,"value":[]}`, false},
@@ -136,6 +138,11 @@ func TestRunnerReadContractList(t *testing.T) {
 		{"missing_count", `{"value":[]}`, false},
 		{"missing_value", `{"count":0}`, false},
 		{"invalid_entry", `{"count":1,"value":[{"id":0,"name":"runner-a"}]}`, false},
+		{"duplicate_count", `{"count":1,"count":0,"value":[]}`, false},
+		{"duplicate_value", `{"count":1,"value":[{"id":42,"name":"runner-a"}],"value":[{"id":43,"name":"runner-b"}]}`, false},
+		{"case_alias_value", `{"count":0,"Value":[]}`, false},
+		{"case_alias_count", `{"Count":0,"value":[]}`, false},
+		{"trailing_document", `{"count":0,"value":[]} {}`, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := runnerReadFixture(t, tt.body, "").ListAllRunners(context.Background())
@@ -167,6 +174,8 @@ func TestRunnerReadContractIdleEvidence(t *testing.T) {
 		{"idle_busy_conflict", `{"id":42,"name":"runner-a","status":"idle","busy":true}`, "", true},
 		{"duplicate_busy", `{"id":42,"name":"runner-a","status":"online","busy":true,"busy":false}`, "", true},
 		{"escaped_duplicate_busy", `{"id":42,"name":"runner-a","status":"online","busy":true,"b\u0075sy":false}`, "", true},
+		{"fold_alias_busy", `{"id":42,"name":"runner-a","status":"online","busy":true,"bu\u017fy":false}`, "", true},
+		{"fold_alias_status", `{"id":42,"name":"runner-a","status":"offline","\u017ftatus":"online","busy":false}`, "", true},
 		{"case_alias_busy", `{"id":42,"name":"runner-a","status":"online","Busy":false}`, "", true},
 		{"duplicate_status", `{"id":42,"name":"runner-a","status":"active","status":"online","busy":false}`, "", true},
 		{"case_alias_status", `{"id":42,"name":"runner-a","Status":"online","busy":false}`, "", true},
