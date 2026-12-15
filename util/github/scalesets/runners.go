@@ -95,11 +95,11 @@ func (s *ScaleSetClient) GetRunner(ctx context.Context, runnerID int64) (_ param
 	}
 	defer resp.Body.Close()
 
-	var raw json.RawMessage
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return params.RunnerReference{}, fmt.Errorf("failed to decode response: %w", err)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return params.RunnerReference{}, fmt.Errorf("failed to read runner response: %w", err)
 	}
-	runnerReference, err := decodeRunnerReference(raw)
+	runnerReference, err := decodeRunnerReference(json.RawMessage(body))
 	if err != nil {
 		return params.RunnerReference{}, err
 	}
@@ -132,38 +132,59 @@ func (s *ScaleSetClient) ListAllRunners(ctx context.Context) (_ params.RunnerRef
 	return decodeRunnerReferenceList(resp.Body)
 }
 
-// decodeRunnerReference refuses ambiguous top-level identity/status fields.
-// A missing or null busy value is not evidence that an online runner is idle.
-func decodeRunnerReference(raw json.RawMessage) (params.RunnerReference, error) {
+// validateUniqueJSONObject rejects duplicate keys, fold-equivalent aliases for
+// fields used as evidence, and data after the single expected JSON document.
+func validateUniqueJSONObject(raw json.RawMessage, evidenceFields ...string) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	token, err := dec.Token()
 	if err != nil || token != json.Delim('{') {
-		return params.RunnerReference{}, fmt.Errorf("runner response is not an object")
+		return fmt.Errorf("response is not an object")
 	}
+
 	seen := make(map[string]struct{})
 	for dec.More() {
 		token, err := dec.Token()
 		if err != nil {
-			return params.RunnerReference{}, fmt.Errorf("failed to decode runner response key: %w", err)
+			return fmt.Errorf("failed to decode response key: %w", err)
 		}
 		key, ok := token.(string)
 		if !ok {
-			return params.RunnerReference{}, fmt.Errorf("invalid runner response key")
+			return fmt.Errorf("invalid response key")
 		}
 		if _, ok := seen[key]; ok {
-			return params.RunnerReference{}, fmt.Errorf("runner response repeats a field")
+			return fmt.Errorf("response repeats a field")
 		}
 		seen[key] = struct{}{}
-		switch strings.ToLower(key) {
-		case "id", "name", "status", "busy":
-			if key != strings.ToLower(key) {
-				return params.RunnerReference{}, fmt.Errorf("runner response has ambiguous field spelling")
+		for _, field := range evidenceFields {
+			if key != field && strings.EqualFold(key, field) {
+				return fmt.Errorf("response has ambiguous field spelling")
 			}
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return params.RunnerReference{}, fmt.Errorf("failed to decode runner response field: %w", err)
+			return fmt.Errorf("failed to decode response field: %w", err)
 		}
+	}
+
+	closing, err := dec.Token()
+	if err != nil || closing != json.Delim('}') {
+		return fmt.Errorf("response object is incomplete")
+	}
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("response contains a trailing JSON value")
+		}
+		return fmt.Errorf("response has invalid trailing data: %w", err)
+	}
+	return nil
+}
+
+// decodeRunnerReference refuses ambiguous top-level identity/status fields.
+// A missing or null busy value is not evidence that an online runner is idle.
+func decodeRunnerReference(raw json.RawMessage) (params.RunnerReference, error) {
+	if err := validateUniqueJSONObject(raw, "id", "name", "status", "busy"); err != nil {
+		return params.RunnerReference{}, fmt.Errorf("invalid runner response: %w", err)
 	}
 	var wire struct {
 		params.RunnerReference
@@ -189,11 +210,18 @@ func decodeRunnerReference(raw json.RawMessage) (params.RunnerReference, error) 
 // before consumers index results or infer absence. It cannot establish freshness
 // or completeness of a well-formed server response.
 func decodeRunnerReferenceList(body io.Reader) (params.RunnerReferenceList, error) {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return params.RunnerReferenceList{}, fmt.Errorf("failed to read response: %w", err)
+	}
+	if err := validateUniqueJSONObject(json.RawMessage(raw), "count", "value"); err != nil {
+		return params.RunnerReferenceList{}, fmt.Errorf("invalid runner list response: %w", err)
+	}
 	var wire struct {
 		Count *int              `json:"count"`
 		Value []json.RawMessage `json:"value"`
 	}
-	if err := json.NewDecoder(body).Decode(&wire); err != nil {
+	if err := json.Unmarshal(raw, &wire); err != nil {
 		return params.RunnerReferenceList{}, fmt.Errorf("failed to decode response: %w", err)
 	}
 	if wire.Count == nil || wire.Value == nil || *wire.Count != len(wire.Value) {
