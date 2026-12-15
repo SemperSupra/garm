@@ -1,0 +1,43 @@
+name: R29 public controller downstream comparison
+on:
+  push:
+    branches: [qualification/controller-downstream-r29-20261215]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [080cff0a9c5f7c5bba1c483c4f612975cd9525e3, 8ae5919f44ec189cff457d8a2155c3098e9ced20]
+        suite: [pool, scalesets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test public downstream packages
+        env:
+          SOURCE: ${{ matrix.source }}
+          SUITE: ${{ matrix.suite }}
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go version
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git hash-object runner/providers/v0.1.{0,1}/external.go
+          git hash-object util/github/scalesets/runners.go
+          case "$SUITE" in
+            pool) package=./runner/pool ;;
+            scalesets) package=./util/github/scalesets ;;
+            *) exit 2 ;;
+          esac
+          go test -mod=vendor -tags testing -race -v -count=1 -timeout=8m "$package"
+          go vet -mod=vendor -tags testing "$package"
