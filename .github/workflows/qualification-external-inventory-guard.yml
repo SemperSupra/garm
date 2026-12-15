@@ -1,0 +1,31 @@
+name: External inventory correction qualification
+on:
+  push:
+    branches: [qualification/external-inventory-null-guard-20261215]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Qualified source and regression checks
+        env:
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go version
+          git rev-parse HEAD
+          git hash-object runner/providers/v0.1.{0,1}/external.go
+          git hash-object runner/providers/v0.1.{0,1}/inventory_contract_test.go
+          test -z "$(gofmt -l runner/providers/v0.1.{0,1}/{external.go,inventory_contract_test.go})"
+          go test -mod=vendor -race -v -count=3 -timeout=90s ./runner/providers/v0.1.0 ./runner/providers/v0.1.1
+          go vet -mod=vendor ./runner/providers/v0.1.0 ./runner/providers/v0.1.1
