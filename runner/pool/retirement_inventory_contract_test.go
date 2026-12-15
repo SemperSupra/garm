@@ -61,7 +61,7 @@ func TestOrphanCleanupInventoryResult(t *testing.T) {
 			m := &basePoolManager{
 				ctx: ctx, consumerID: id.String(), entity: entity, store: db,
 				controllerInfo: params.ControllerInfo{ControllerID: id},
-				providers: map[string]common.Provider{"fixture": provider}, ghcli: forge,
+				providers:      map[string]common.Provider{"fixture": provider}, ghcli: forge,
 			}
 			err := m.cleanupOrphanedGithubRunners([]forgeRunner{{
 				ID: 42, Name: name, Status: "offline",
