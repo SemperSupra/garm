@@ -19,8 +19,8 @@ jobs:
           cache: false
       - name: Toolchain
         run: go version
-      - name: Focused runner read contract
-        run: go test -mod=vendor -race -count=1 -v ./util/github/scalesets -run '^TestRunnerReadContract'
+      - name: Entire Scale Set client package
+        run: go test -mod=vendor -race -count=1 -v ./util/github/scalesets
       - name: Format and vet
         run: |
           test -z "$(gofmt -l util/github/scalesets/runners.go util/github/scalesets/runners_read_contract_test.go)"
