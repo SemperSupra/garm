@@ -1,4 +1,4 @@
-name: External adapter baseline
+name: External provider inventory result contract
 on:
   push:
     branches: [qualification/external-adapter-baseline-20261215]
@@ -33,66 +33,69 @@ jobs:
           for minor in 0 1; do
             dir="runner/providers/v0.1.$minor"
             git hash-object "$dir/external.go"
-            test ! -e "$dir/adapter_baseline_test.go"
-            cat > "$dir/adapter_baseline_test.go" <<'GO'
+            test ! -e "$dir/inventory_contract_test.go"
+            cat > "$dir/inventory_contract_test.go" <<'GO'
           package VERSION
           import (
             "context"
-            "errors"
             "os"
-            "os/exec"
             "path/filepath"
-            "strings"
             "testing"
-            "time"
             "github.com/cloudbase/garm/config"
             "github.com/cloudbase/garm/runner/common"
           )
-          func TestAdapterBaseline(t *testing.T) {
-            path := filepath.Join(t.TempDir(), "fixture")
-            const script = `#!/bin/sh
-          case "$MODE" in
-            echo) printf 'noise' >&2; /bin/cat ;;
-            fail) printf 'partial'; exit 17 ;;
-            wait) exec /bin/sleep 5 ;;
-            *) exit 99 ;;
-          esac
-          `
-            if err := os.WriteFile(path, []byte(script), 0700); err != nil { t.Fatal(err) }
-            e := &external{cfg:&config.Provider{Name:"fixture"}, execPath:path}
-            input := []byte("result\n\x00tail")
-            call := func(ctx context.Context, mode string) ([]byte, error) {
-              return e.execWithTimeout(ctx, "ListInstances", common.ProviderBaseParams{}, input, []string{"MODE="+mode})
+          func TestInventoryResultContract(t *testing.T) {
+            mode := os.Getenv("CONTRACT_MODE")
+            if mode!="stock" && mode!="trial" { t.Fatal("missing mode") }
+            const one = "{\"provider_id\":\"p1\",\"name\":\"runner-1\",\"status\":\"running\"}"
+            for _, c := range []struct{name, wire string; size int}{
+              {"empty_array","[]",0},
+              {"valid","["+one+"]",1},
+              {"missing","",-1},
+              {"truncated","["+one,-1},
+              {"wrong_shape","{}",-1},
+              {"second_value","[] []",-1},
+              {"bad_tail","["+one+",{}]",-1},
+              {"null","null",-1},
+              {"padded_null"," \t null\n",-1},
+            } {
+              t.Run(c.name,func(t *testing.T){
+                path:=filepath.Join(t.TempDir(),"provider")
+                if err:=os.WriteFile(path,[]byte("#!/bin/sh\nprintf '%s' '"+c.wire+"'\n"),0700); err!=nil { t.Fatal(err) }
+                e:=&external{cfg:&config.Provider{Name:"fixture"},controllerID:"fixture",execPath:path}
+                got,err:=e.ListInstances(context.Background(),"pool",common.ListInstancesParams{})
+                want:=c.size
+                if mode=="stock" && (c.name=="null" || c.name=="padded_null") { want=0 }
+                t.Logf("mode=%s count=%d error=%t",mode,len(got),err!=nil)
+                if want<0 {
+                  if err==nil || len(got)!=0 { t.Fatal("expected rejection without partial output") }
+                  return
+                }
+                if err!=nil || len(got)!=want || (want==1 && got[0].ProviderID!="p1") { t.Fatal("unexpected inventory") }
+              })
             }
-            t.Run("stdout", func(t *testing.T){
-              out, err := call(context.Background(),"echo")
-              if err != nil || string(out)!=string(input) { t.Fatalf("echo %q %v", out,err) }
-            })
-            t.Run("exit", func(t *testing.T){
-              out, err := call(context.Background(),"fail")
-              var exit *exec.ExitError
-              if len(out)!=0 || !errors.As(err,&exit) || exit.ExitCode()!=17 { t.Fatalf("exit %q %v",out,err) }
-            })
-            t.Run("cancel", func(t *testing.T){
-              ctx,cancel:=context.WithCancel(context.Background())
-              cancel()
-              out,err:=call(ctx,"wait")
-              if len(out)!=0 || !errors.Is(err,context.Canceled) { t.Fatalf("cancel %q %v",out,err) }
-            })
-            t.Run("deadline", func(t *testing.T){
-              ctx,cancel:=context.WithTimeout(context.Background(),250*time.Millisecond)
-              defer cancel()
-              out,err:=call(ctx,"wait")
-              if len(out)!=0 || err==nil || !strings.Contains(err.Error(),"timed out") || ctx.Err()!=context.DeadlineExceeded { t.Fatalf("timeout %q %v",out,err) }
-            })
           }
           GO
-            sed -i "s/^package VERSION/package v01$minor/" "$dir/adapter_baseline_test.go"
-            if [ "$SOURCE" = "59eeda11e81eb6247c75751521dec7a61db17f4b" ]; then
-              sed -i '/"github.com\/cloudbase\/garm\/runner\/common"/d;s/"ListInstances", common.ProviderBaseParams{}, //' "$dir/adapter_baseline_test.go"
-            fi
-            gofmt -w "$dir/adapter_baseline_test.go"
-            sha256sum "$dir/adapter_baseline_test.go"
+            sed -i "s/^package VERSION/package v01$minor/" "$dir/inventory_contract_test.go"
+            gofmt -w "$dir/inventory_contract_test.go"
           done
-          go test -mod=vendor -race -v -count=2 -timeout=90s ./runner/providers/v0.1.0 ./runner/providers/v0.1.1
-          go vet -mod=vendor ./runner/providers/v0.1.0 ./runner/providers/v0.1.1
+          packages=(./runner/providers/v0.1.0 ./runner/providers/v0.1.1)
+          CONTRACT_MODE=stock go test -mod=vendor -race -v -count=1 -run '^TestInventoryResultContract$' "${packages[@]}"
+          python3 - <<'PY'
+          from pathlib import Path
+          for n in (0,1):
+              path = Path(f'runner/providers/v0.1.{n}/external.go')
+              s = path.read_text()
+              anchor = '\tret := make([]commonParams.ProviderInstance, len(param))'
+              assert s.count(anchor) == 1
+              metrics = ('\t\te.recordOpFailure("ListInstances", base)\n\t\te.recordOpError("ListInstances", base, metrics.ProviderErrKindDecode)\n'
+                         if 'e.recordOpFailure("ListInstances", base)' in s else
+                         '\t\tmetrics.InstanceOperationFailedCount.WithLabelValues("ListInstances", e.cfg.Name).Inc()\n')
+              guard = '\tif param == nil {\n' + metrics + '\t\treturn []commonParams.ProviderInstance{}, garmErrors.NewProviderError("expected provider inventory array, got null")\n\t}\n\n'
+              path.write_text(s.replace(anchor,guard+anchor))
+          PY
+          git diff --check
+          git diff -- runner/providers
+          sha256sum runner/providers/v0.1.{0,1}/external.go
+          CONTRACT_MODE=trial go test -mod=vendor -race -v -count=2 "${packages[@]}"
+          go vet -mod=vendor "${packages[@]}"
