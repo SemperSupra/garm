@@ -1,0 +1,98 @@
+name: External adapter baseline
+on:
+  push:
+    branches: [qualification/external-adapter-baseline-20261215]
+permissions:
+  contents: read
+jobs:
+  adapter:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [080cff0a9c5f7c5bba1c483c4f612975cd9525e3, f361a0feaacc3d09b0fb232173a5237e46913119, 59eeda11e81eb6247c75751521dec7a61db17f4b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check both external interfaces with fixed synthetic children
+        env:
+          SOURCE: ${{ matrix.source }}
+          GOPROXY: 'off'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          go version
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          for minor in 0 1; do
+            dir="runner/providers/v0.1.$minor"
+            git hash-object "$dir/external.go"
+            test ! -e "$dir/adapter_baseline_test.go"
+            cat > "$dir/adapter_baseline_test.go" <<'GO'
+          package VERSION
+          import (
+            "context"
+            "errors"
+            "os"
+            "os/exec"
+            "path/filepath"
+            "strings"
+            "testing"
+            "time"
+            "github.com/cloudbase/garm/config"
+            "github.com/cloudbase/garm/runner/common"
+          )
+          func TestAdapterBaseline(t *testing.T) {
+            path := filepath.Join(t.TempDir(), "fixture")
+            const script = `#!/bin/sh
+          case "$MODE" in
+            echo) printf 'noise' >&2; /bin/cat ;;
+            fail) printf 'partial'; exit 17 ;;
+            wait) exec /bin/sleep 5 ;;
+            *) exit 99 ;;
+          esac
+          `
+            if err := os.WriteFile(path, []byte(script), 0700); err != nil { t.Fatal(err) }
+            e := &external{cfg:&config.Provider{Name:"fixture"}, execPath:path}
+            input := []byte("result\n\x00tail")
+            call := func(ctx context.Context, mode string) ([]byte, error) {
+              return e.execWithTimeout(ctx, "ListInstances", common.ProviderBaseParams{}, input, []string{"MODE="+mode})
+            }
+            t.Run("stdout", func(t *testing.T){
+              out, err := call(context.Background(),"echo")
+              if err != nil || string(out)!=string(input) { t.Fatalf("echo %q %v", out,err) }
+            })
+            t.Run("exit", func(t *testing.T){
+              out, err := call(context.Background(),"fail")
+              var exit *exec.ExitError
+              if len(out)!=0 || !errors.As(err,&exit) || exit.ExitCode()!=17 { t.Fatalf("exit %q %v",out,err) }
+            })
+            t.Run("cancel", func(t *testing.T){
+              ctx,cancel:=context.WithCancel(context.Background())
+              cancel()
+              out,err:=call(ctx,"wait")
+              if len(out)!=0 || !errors.Is(err,context.Canceled) { t.Fatalf("cancel %q %v",out,err) }
+            })
+            t.Run("deadline", func(t *testing.T){
+              ctx,cancel:=context.WithTimeout(context.Background(),250*time.Millisecond)
+              defer cancel()
+              out,err:=call(ctx,"wait")
+              if len(out)!=0 || err==nil || !strings.Contains(err.Error(),"timed out") || ctx.Err()!=context.DeadlineExceeded { t.Fatalf("timeout %q %v",out,err) }
+            })
+          }
+          GO
+            sed -i "s/^package VERSION/package v01$minor/" "$dir/adapter_baseline_test.go"
+            if [ "$SOURCE" = "59eeda11e81eb6247c75751521dec7a61db17f4b" ]; then
+              sed -i '/"github.com\/cloudbase\/garm\/runner\/common"/d;s/"ListInstances", common.ProviderBaseParams{}, //' "$dir/adapter_baseline_test.go"
+            fi
+            gofmt -w "$dir/adapter_baseline_test.go"
+            sha256sum "$dir/adapter_baseline_test.go"
+          done
+          go test -mod=vendor -race -v -count=2 -timeout=90s ./runner/providers/v0.1.0 ./runner/providers/v0.1.1
+          go vet -mod=vendor ./runner/providers/v0.1.0 ./runner/providers/v0.1.1
