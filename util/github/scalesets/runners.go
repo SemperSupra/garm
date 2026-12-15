@@ -19,7 +19,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 
 	runnerErrors "github.com/cloudbase/garm-provider-common/errors"
 	"github.com/cloudbase/garm/params"
@@ -96,6 +98,9 @@ func (s *ScaleSetClient) GetRunner(ctx context.Context, runnerID int64) (_ param
 	if err := json.NewDecoder(resp.Body).Decode(&runnerReference); err != nil {
 		return params.RunnerReference{}, fmt.Errorf("failed to decode response: %w", err)
 	}
+	if runnerID <= 0 || runnerReference.ID != runnerID || runnerReference.Name == "" {
+		return params.RunnerReference{}, fmt.Errorf("runner response does not match requested identity")
+	}
 
 	return runnerReference, nil
 }
@@ -119,12 +124,43 @@ func (s *ScaleSetClient) ListAllRunners(ctx context.Context) (_ params.RunnerRef
 	}
 	defer resp.Body.Close()
 
-	var runnerList params.RunnerReferenceList
-	if err := json.NewDecoder(resp.Body).Decode(&runnerList); err != nil {
+	return decodeRunnerReferenceList(resp.Body)
+}
+
+// decodeRunnerReferenceList checks the declared response cardinality and identity
+// before consumers index results or infer absence. It cannot establish freshness
+// or completeness of a well-formed server response.
+func decodeRunnerReferenceList(body io.Reader) (params.RunnerReferenceList, error) {
+	var wire struct {
+		Count *int                     `json:"count"`
+		Value []params.RunnerReference `json:"value"`
+	}
+	if err := json.NewDecoder(body).Decode(&wire); err != nil {
 		return params.RunnerReferenceList{}, fmt.Errorf("failed to decode response: %w", err)
 	}
+	if wire.Count == nil || wire.Value == nil || *wire.Count != len(wire.Value) {
+		return params.RunnerReferenceList{}, fmt.Errorf("runner response has invalid cardinality")
+	}
 
-	return runnerList, nil
+	ids := make(map[int64]struct{}, len(wire.Value))
+	names := make(map[string]struct{}, len(wire.Value))
+	for _, runner := range wire.Value {
+		if runner.ID <= 0 || runner.Name == "" {
+			return params.RunnerReferenceList{}, fmt.Errorf("runner response has invalid identity")
+		}
+		if _, ok := ids[runner.ID]; ok {
+			return params.RunnerReferenceList{}, fmt.Errorf("runner response repeats an ID")
+		}
+		if _, ok := names[runner.Name]; ok {
+			return params.RunnerReferenceList{}, fmt.Errorf("runner response repeats a name")
+		}
+		ids[runner.ID] = struct{}{}
+		names[runner.Name] = struct{}{}
+	}
+
+	return params.RunnerReferenceList{
+		Count: *wire.Count, RunnerReferences: wire.Value,
+	}, nil
 }
 
 func (s *ScaleSetClient) GetRunnerByName(ctx context.Context, runnerName string) (_ params.RunnerReference, err error) {
@@ -135,7 +171,7 @@ func (s *ScaleSetClient) GetRunnerByName(ctx context.Context, runnerName string)
 		}
 	}()
 
-	path := fmt.Sprintf("%s?agentName=%s", runnerEndpoint, runnerName)
+	path := fmt.Sprintf("%s?agentName=%s", runnerEndpoint, url.QueryEscape(runnerName))
 
 	req, err := s.newActionsRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -148,17 +184,17 @@ func (s *ScaleSetClient) GetRunnerByName(ctx context.Context, runnerName string)
 	}
 	defer resp.Body.Close()
 
-	var runnerList params.RunnerReferenceList
-	if err := json.NewDecoder(resp.Body).Decode(&runnerList); err != nil {
-		return params.RunnerReference{}, fmt.Errorf("failed to decode response: %w", err)
+	runnerList, err := decodeRunnerReferenceList(resp.Body)
+	if err != nil {
+		return params.RunnerReference{}, err
 	}
 
 	if runnerList.Count == 0 {
 		return params.RunnerReference{}, fmt.Errorf("could not find runner with name %q: %w", runnerName, runnerErrors.ErrNotFound)
 	}
 
-	if runnerList.Count > 1 {
-		return params.RunnerReference{}, fmt.Errorf("failed to decode response: %w", err)
+	if runnerList.Count != 1 || runnerList.RunnerReferences[0].Name != runnerName {
+		return params.RunnerReference{}, fmt.Errorf("runner response does not match requested name")
 	}
 
 	return runnerList.RunnerReferences[0], nil
