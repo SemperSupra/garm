@@ -28,6 +28,25 @@ import (
 	"github.com/cloudbase/garm/params"
 )
 
+// These limits bound memory used to decode runner read responses. They are
+// local safety ceilings, not guarantees about the remote API's capacity.
+// Oversized responses are errors, never a partial inventory or absence proof.
+const (
+	maxRunnerLookupResponseBytes    = 1 << 20
+	maxRunnerInventoryResponseBytes = 32 << 20
+)
+
+func readRunnerResponse(body io.Reader, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("runner response exceeds %d-byte limit", limit)
+	}
+	return raw, nil
+}
+
 type scaleSetJitRunnerConfig struct {
 	Name       string `json:"name"`
 	WorkFolder string `json:"workFolder"`
@@ -95,7 +114,7 @@ func (s *ScaleSetClient) GetRunner(ctx context.Context, runnerID int64) (_ param
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readRunnerResponse(resp.Body, maxRunnerLookupResponseBytes)
 	if err != nil {
 		return params.RunnerReference{}, fmt.Errorf("failed to read runner response: %w", err)
 	}
@@ -129,7 +148,7 @@ func (s *ScaleSetClient) ListAllRunners(ctx context.Context) (_ params.RunnerRef
 	}
 	defer resp.Body.Close()
 
-	return decodeRunnerReferenceList(resp.Body)
+	return decodeRunnerReferenceList(resp.Body, maxRunnerInventoryResponseBytes)
 }
 
 // validateUniqueJSONObject rejects duplicate keys, fold-equivalent aliases for
@@ -209,8 +228,8 @@ func decodeRunnerReference(raw json.RawMessage) (params.RunnerReference, error) 
 // decodeRunnerReferenceList checks the declared response cardinality and identity
 // before consumers index results or infer absence. It cannot establish freshness
 // or completeness of a well-formed server response.
-func decodeRunnerReferenceList(body io.Reader) (params.RunnerReferenceList, error) {
-	raw, err := io.ReadAll(body)
+func decodeRunnerReferenceList(body io.Reader, limit int64) (params.RunnerReferenceList, error) {
+	raw, err := readRunnerResponse(body, limit)
 	if err != nil {
 		return params.RunnerReferenceList{}, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -276,7 +295,7 @@ func (s *ScaleSetClient) GetRunnerByName(ctx context.Context, runnerName string)
 	}
 	defer resp.Body.Close()
 
-	runnerList, err := decodeRunnerReferenceList(resp.Body)
+	runnerList, err := decodeRunnerReferenceList(resp.Body, maxRunnerLookupResponseBytes)
 	if err != nil {
 		return params.RunnerReference{}, err
 	}

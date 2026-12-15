@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,4 +216,58 @@ func TestRunnerReadContractIdleEvidence(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRunnerReadResponseSizeContract(t *testing.T) {
+	const pointLimit = 1 << 20
+	const listLimit = 32 << 20
+	const point = `{"id":42,"name":"runner-a","status":"online","busy":false}`
+	const list = `{"count":1,"value":[` + point + `]}`
+	const empty = `{"count":0,"value":[]}`
+	for _, tc := range []struct {
+		name, body, query string
+		limit             int
+		read              func(*ScaleSetClient) error
+	}{
+		{
+			name: "numeric", body: point, limit: pointLimit,
+			read: func(c *ScaleSetClient) error {
+				_, err := c.GetRunner(context.Background(), 42)
+				return err
+			},
+		},
+		{
+			name: "name", body: list, query: "runner-a", limit: pointLimit,
+			read: func(c *ScaleSetClient) error {
+				_, err := c.GetRunnerByName(context.Background(), "runner-a")
+				return err
+			},
+		},
+		{
+			name: "inventory", body: list, limit: listLimit,
+			read: func(c *ScaleSetClient) error {
+				_, err := c.ListAllRunners(context.Background())
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("at_limit", func(t *testing.T) {
+				body := tc.body + strings.Repeat(" ", tc.limit-len(tc.body))
+				require.NoError(t, tc.read(runnerReadFixture(t, body, tc.query)))
+			})
+			t.Run("over_limit", func(t *testing.T) {
+				body := tc.body + strings.Repeat(" ", tc.limit+1-len(tc.body))
+				err := tc.read(runnerReadFixture(t, body, tc.query))
+				require.Error(t, err)
+				require.NotErrorIs(t, err, runnerErrors.ErrNotFound)
+			})
+		})
+	}
+	t.Run("oversize_empty_lookup_is_not_absence", func(t *testing.T) {
+		body := empty + strings.Repeat(" ", pointLimit+1-len(empty))
+		_, err := runnerReadFixture(t, body, "runner-a").GetRunnerByName(context.Background(), "runner-a")
+		require.Error(t, err)
+		require.NotErrorIs(t, err, runnerErrors.ErrNotFound)
+	})
 }
