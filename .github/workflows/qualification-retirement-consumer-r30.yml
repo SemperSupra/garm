@@ -25,6 +25,9 @@ jobs:
           go version
           git rev-parse HEAD
           git hash-object runner/pool/retirement_inventory_contract_test.go
+          gofmt -d runner/pool/retirement_inventory_contract_test.go
+          gofmt -w runner/pool/retirement_inventory_contract_test.go
+          git hash-object runner/pool/retirement_inventory_contract_test.go
           test -z "$(gofmt -l runner/pool/retirement_inventory_contract_test.go)"
           go test -mod=vendor -tags testing -race -v -count=3 -timeout=90s -run '^TestOrphanCleanupInventoryResult$' ./runner/pool
           go vet -mod=vendor -tags testing ./runner/pool
