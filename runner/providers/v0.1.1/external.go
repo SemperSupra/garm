@@ -338,6 +338,12 @@ func (e *external) ListInstances(ctx context.Context, poolID string, listInstanc
 		return []commonParams.ProviderInstance{}, garmErrors.NewProviderError("failed to decode response from binary: %s", err)
 	}
 
+	if param == nil {
+		e.recordOpFailure("ListInstances", base)
+		e.recordOpError("ListInstances", base, metrics.ProviderErrKindDecode)
+		return []commonParams.ProviderInstance{}, garmErrors.NewProviderError("expected provider inventory array, got null")
+	}
+
 	ret := make([]commonParams.ProviderInstance, len(param))
 	for idx, inst := range param {
 		if err := commonExternal.ValidateResult(inst); err != nil {
