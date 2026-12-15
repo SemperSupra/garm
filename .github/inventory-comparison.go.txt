@@ -1,0 +1,47 @@
+package scalesets
+
+import (
+ "fmt"
+ "strings"
+ "testing"
+)
+
+func comparisonInventory(n int) string {
+ var b strings.Builder
+ b.WriteString(`{"value":[`)
+ for i:=1;i<=n;i++ {
+  if i>1 {b.WriteByte(',')}
+  fmt.Fprintf(&b,`{"id":%d,"name":"runner-%d","status":"online","busy":false,"os":"linux"}`,i,i)
+ }
+ fmt.Fprintf(&b,`],"count":%d}`,n)
+ return b.String()
+}
+
+func TestInventoryComparison(t *testing.T) {
+ valid:=comparisonInventory(1000)
+ got,err:=decodeRunnerReferenceList(strings.NewReader(valid)EXTRA)
+ if err!=nil || got.Count!=1000 || len(got.RunnerReferences)!=1000 {t.Fatal(err)}
+ for i,r:=range got.RunnerReferences {if r.ID!=int64(i+1) || r.Name!=fmt.Sprintf("runner-%d",i+1){t.Fatal(i)}}
+ for _,s:=range []string{valid+" {}",valid[:len(valid)-1],strings.Replace(valid,`"count":1000`,`"count":999`,1)} {
+  result,err:=decodeRunnerReferenceList(strings.NewReader(s)EXTRA)
+  if err==nil||len(result.RunnerReferences)>0 {t.Fatal("invalid inventory yielded usable result")}
+ }
+ large:=valid+strings.Repeat(" ",(32<<20)+1-len(valid))
+ result,err:=decodeRunnerReferenceList(strings.NewReader(large)EXTRA)
+ t.Logf("large bytes=%d returned=%d err=%v",len(large),len(result.RunnerReferences),err)
+ if EXPECTLIMIT {if err==nil||len(result.RunnerReferences)!=0{t.Fatal("expected size refusal")}} else if err!=nil||len(result.RunnerReferences)!=1000{t.Fatal("expected full inventory")}
+}
+
+func BenchmarkMatchedInventory(b *testing.B) {
+ for _,n:=range []int{1,1000,10000}{
+  b.Run(fmt.Sprint(n),func(b *testing.B){
+   s:=comparisonInventory(n)
+   b.ReportAllocs()
+   b.ResetTimer()
+   for i:=0;i<b.N;i++{
+    got,err:=decodeRunnerReferenceList(strings.NewReader(s)EXTRA)
+    if err!=nil||got.Count!=n||len(got.RunnerReferences)!=n{b.Fatal(err)}
+   }
+  })
+ }
+}

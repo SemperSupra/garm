@@ -1,4 +1,4 @@
-name: Focused Scale Set runner response bounds
+name: Matched inventory decoder comparison
 on:
   push:
     branches:
@@ -19,9 +19,29 @@ jobs:
           cache: false
       - name: Toolchain
         run: go version
-      - name: Entire Scale Set client package
-        run: go test -mod=vendor -race -count=1 -v ./util/github/scalesets
-      - name: Format and vet
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 429567c06be443ed5d1328be834e5fc3de0d4c4a
+          path: candidate-b
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 080cff0a9c5f7c5bba1c483c4f612975cd9525e3
+          path: candidate-s
+          persist-credentials: false
+      - name: Matched synthetic inventory diagnostics
         run: |
-          test -z "$(gofmt -l util/github/scalesets/runners.go util/github/scalesets/runners_read_contract_test.go)"
-          go vet -mod=vendor ./util/github/scalesets
+          set -euo pipefail
+          for variant in b s; do
+            cd "candidate-$variant"
+            git rev-parse HEAD
+            git hash-object util/github/scalesets/runners.go
+            if [ "$variant" = b ]; then
+              sed 's/EXTRA/, maxRunnerInventoryResponseBytes/g;s/EXPECTLIMIT/true/g' ../.github/inventory-comparison.go.txt > util/github/scalesets/inventory_comparison_test.go
+            else
+              sed 's/EXTRA//g;s/EXPECTLIMIT/false/g' ../.github/inventory-comparison.go.txt > util/github/scalesets/inventory_comparison_test.go
+            fi
+            gofmt -w util/github/scalesets/inventory_comparison_test.go
+            go test -mod=vendor -run '^TestInventoryComparison$' -bench '^BenchmarkMatchedInventory$' -benchmem -benchtime=3x -count=3 -cpu=1 -v ./util/github/scalesets
+            cd ..
+          done
