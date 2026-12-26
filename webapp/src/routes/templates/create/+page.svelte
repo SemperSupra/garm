@@ -12,6 +12,7 @@
 	import DetailHeader from '$lib/components/DetailHeader.svelte';
 	import CodeEditor from '$lib/components/CodeEditor.svelte';
 	import ConfirmationModal from '$lib/components/ConfirmationModal.svelte';
+	import { decodeBase64AsText, encodeTextAsBase64 } from '$lib/utils/file';
 
 	let loading = false;
 	let cloneTemplate: Template | null = null;
@@ -22,7 +23,6 @@
 		description: '',
 		forge_type: 'github',
 		os_type: 'linux',
-		data: new Uint8Array()
 	};
 
 	// Template content (convert data to string for editing)
@@ -67,7 +67,7 @@
 				description: createForm.description || undefined,
 				forge_type: createForm.forge_type,
 				os_type: createForm.os_type,
-				data: Array.from(new TextEncoder().encode(createTemplateContent)) // Convert text to number array
+				data: encodeTextAsBase64(createTemplateContent)
 			};
 
 			await garmApi.createTemplate(params);
@@ -256,12 +256,7 @@
 			// Decode template content
 			if (cloneTemplate.data) {
 				try {
-					if (Array.isArray(cloneTemplate.data)) {
-						const uint8Array = new Uint8Array(cloneTemplate.data);
-						createTemplateContent = new TextDecoder().decode(uint8Array);
-					} else {
-						createTemplateContent = atob(cloneTemplate.data as string);
-					}
+					createTemplateContent = decodeBase64AsText(cloneTemplate.data);
 
 					// Auto-detect language from content
 					selectedLanguage = detectLanguageFromContent(createTemplateContent);
@@ -434,9 +429,13 @@
 					style="display: none"
 				/>
 
-				<!-- Template Context Help -->
-				<div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-					<h4 class="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
+				<!-- Optional template context reference -->
+				<details class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
+					<summary class="cursor-pointer rounded-md text-sm font-medium text-blue-900 dark:text-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-800">
+						<span class="block">New to templates? Show available variables and examples</span>
+						<span class="mt-1 block text-xs font-normal text-blue-700 dark:text-blue-300">Learn what runner and configuration values your install script can use.</span>
+					</summary>
+					<h4 class="mt-3 text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
 						Available Template Variables
 					</h4>
 					<p class="text-xs text-blue-800 dark:text-blue-200 mb-3">
@@ -478,7 +477,7 @@
 					<p class="text-xs text-blue-700 dark:text-blue-300 mt-3">
 						💡 <strong>Tip:</strong> Use <code class="bg-blue-100 dark:bg-blue-800 px-1 rounded">{'{{if .CABundle}}...{{end}}'}</code> for conditional content, or <code class="bg-blue-100 dark:bg-blue-800 px-1 rounded">{'{{range $key, $value := .ExtraContext}}{{$key}}: {{$value}}{{end}}'}</code> to iterate over extra context.
 					</p>
-				</div>
+				</details>
 
 				<div class="flex-1 min-h-0">
 					<CodeEditor

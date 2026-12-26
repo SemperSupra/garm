@@ -96,19 +96,19 @@
 
 	function getEntityDetailUrl(): string {
 		if (wizardState.entityType === 'repository') {
-			return resolve(`/repositories/${wizardState.entityId}`);
+			return resolve('/repositories/[id]', { id: wizardState.entityId });
 		} else if (wizardState.entityType === 'organization') {
-			return resolve(`/organizations/${wizardState.entityId}`);
+			return resolve('/organizations/[id]', { id: wizardState.entityId });
 		} else {
-			return resolve(`/enterprises/${wizardState.entityId}`);
+			return resolve('/enterprises/[id]', { id: wizardState.entityId });
 		}
 	}
 
 	function getRunnerDetailUrl(): string {
 		if (wizardState.runnerType === 'pool') {
-			return resolve(`/pools/${wizardState.runnerId}`);
+			return resolve('/pools/[id]', { id: wizardState.runnerId });
 		} else {
-			return resolve(`/scalesets/${wizardState.runnerId}`);
+			return resolve('/scalesets/[id]', { id: wizardState.runnerId });
 		}
 	}
 </script>

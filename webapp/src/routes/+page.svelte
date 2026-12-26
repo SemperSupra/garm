@@ -68,9 +68,9 @@
 
 	function entityHref(type: string, id: string): string {
 		switch (type) {
-			case 'repository': return resolve(`/repositories/${id}`);
-			case 'organization': return resolve(`/organizations/${id}`);
-			case 'enterprise': return resolve(`/enterprises/${id}`);
+			case 'repository': return resolve('/repositories/[id]', { id: String(id) });
+			case 'organization': return resolve('/organizations/[id]', { id: String(id) });
+			case 'enterprise': return resolve('/enterprises/[id]', { id: String(id) });
 			default: return resolve('/');
 		}
 	}
@@ -104,7 +104,7 @@
 					current,
 					max,
 					utilization: max ? current / max : 0,
-					href: resolve(`/pools/${p.id}`)
+					href: resolve('/pools/[id]', { id: String(p.id) })
 				};
 			})
 			.sort((a, b) => b.utilization - a.utilization)

@@ -81,22 +81,34 @@ In production, GARM will serve the web UI and assets from the embedded files ins
 
 To have a fully working experience, you will need to configure your reverse proxy to allow websocket upgrades. For an `nginx` example, see [the sample config in the testdata folder](/testdata/nginx-server.conf).
 
-Additionally, in production you can also override the default web UI that is embedded in GARM, without updating the garm binary. To do that, build the webapp, place it in the document root of `nginx` and create a new `location /ui` config in nginx. Something like the following should work:
+The recommended production path is to embed the built UI in GARM with `make build-webui` followed by `make build`, then enable `[apiserver.webui]`. If you serve the static `webapp/build` output separately, copy its contents to `/var/www/html/garm-webui/ui/` and keep API requests on the same origin. Replace the sample upstream address and merge these locations into the HTTPS server block from `testdata/nginx-server.conf`:
 
-```
-    # Place this before the proxy_pass location
-    location ~ ^/ui(/.*)?$ {
-        root /var/www/html/garm-webui/;
+```nginx
+    location = /ui {
+        return 308 /ui/;
+    }
+
+    location ^~ /ui/ {
+        root /var/www/html/garm-webui;
+        try_files $uri $uri/ /ui/index.html;
+    }
+
+    location ~ ^(/api/v1/ws|/agent) {
+        proxy_pass http://garm_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
     }
 
     location / {
-        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Host $http_host;
-
         proxy_pass http://garm_backend;
-        proxy_set_header        Host    $Host;
+        proxy_set_header Host $host;
         proxy_redirect off;
+        proxy_http_version 1.1;
     }
 ```
 
-This should allow you to override the default web UI embedded in GARM without updating the GARM binary.
+The `/ui/` location serves built assets and falls back to `index.html` for SPA routes; `/api` and agent WebSocket traffic still reaches GARM. Keep the existing TLS configuration and verify the resulting proxy with your deployment’s normal checks before switching traffic.

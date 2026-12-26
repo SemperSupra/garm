@@ -11,7 +11,10 @@
 		close: void;
 	}>();
 
+	export let dismissible = true;
+
 	function close() {
+		if (!dismissible) return;
 		dispatch('close');
 	}
 

@@ -351,7 +351,7 @@
 							<div>
 								<dt class="text-sm font-medium text-gray-500 dark:text-gray-400">Runner Install Template</dt>
 								<dd class="mt-1">
-									<a href={resolve(`/templates/${(pool as any).template_id}`)} class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300">
+									<a href={resolve('/templates/[id]', { id: String((pool as any).template_id) })} class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300">
 										{(pool as any).template_name}
 									</a>
 								</dd>

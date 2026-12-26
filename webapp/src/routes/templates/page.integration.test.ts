@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/svelte';
+import { encodeTextAsBase64 } from '$lib/utils/file';
 
 // Unmock real components that setup.ts might mock
 vi.unmock('$lib/components/PageHeader.svelte');
@@ -64,7 +65,7 @@ const mockTemplates = [
 		owner_id: 'system',
 		created_at: '2024-01-01T00:00:00Z',
 		updated_at: '2024-01-01T00:00:00Z',
-		data: Array.from(new TextEncoder().encode('#!/bin/bash\necho hello'))
+		data: encodeTextAsBase64('#!/bin/bash\necho hello')
 	},
 	{
 		id: 2,
@@ -75,7 +76,7 @@ const mockTemplates = [
 		owner_id: 'system',
 		created_at: '2024-01-01T00:00:00Z',
 		updated_at: '2024-01-01T00:00:00Z',
-		data: Array.from(new TextEncoder().encode('Write-Host "hello"'))
+		data: encodeTextAsBase64('Write-Host "hello"')
 	},
 	{
 		id: 3,
@@ -86,7 +87,7 @@ const mockTemplates = [
 		owner_id: 'user-123',
 		created_at: '2024-01-01T00:00:00Z',
 		updated_at: '2024-01-01T00:00:00Z',
-		data: Array.from(new TextEncoder().encode('#!/bin/bash\necho custom'))
+		data: encodeTextAsBase64('#!/bin/bash\necho custom')
 	}
 ];
 

@@ -28,8 +28,8 @@
 						</div>
 					{/if}
 					<!-- Label -->
-					<div class="mt-2 text-center min-w-[80px]">
-						<p class="text-sm font-medium {step.number <= currentStep ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}">
+					<div class="mt-2 text-center min-w-[72px] sm:min-w-[80px]">
+						<p class="text-xs sm:text-sm font-medium {step.number <= currentStep ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}">
 							{step.title}
 						</p>
 						<p class="hidden md:block text-xs {step.number <= currentStep ? 'text-gray-600 dark:text-gray-300' : 'text-gray-400 dark:text-gray-500'} mt-0.5">
@@ -39,7 +39,7 @@
 				</div>
 				<!-- Connector line -->
 				{#if i < steps.length - 1}
-					<div class="flex-1 h-0.5 mx-4 mt-[-2rem] {step.number < currentStep ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}"></div>
+					<div class="flex-1 h-0.5 mx-1 sm:mx-4 mt-[-2rem] {step.number < currentStep ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}"></div>
 				{/if}
 			</li>
 		{/each}

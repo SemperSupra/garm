@@ -268,7 +268,7 @@ import { EntityCell, EndpointCell, StatusCell, ActionsCell, GenericCell } from '
 			{@const status = getEntityStatusBadge(enterprise)}
 			<div class="flex items-center justify-between">
 				<div class="flex-1 min-w-0">
-					<a href={resolve(`/enterprises/${enterprise.id}`)} class="block">
+					<a href={resolve('/enterprises/[id]', { id: String(enterprise.id) })} class="block">
 						<p class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 truncate">
 							{enterprise.name}
 						</p>

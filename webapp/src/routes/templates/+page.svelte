@@ -265,7 +265,7 @@
 			},
 			{
 				type: 'edit',
-				handler: (item: any) => goto(resolve(`/templates/${item.id}?edit=true`))
+				handler: (item: any) => goto(`${resolve('/templates/[id]', { id: String(item.id) })}?edit=true`)
 			},
 			{
 				type: 'delete',
@@ -333,7 +333,7 @@
 	on:pageChange={(e) => currentPage = e.detail.page}
 	on:perPageChange={(e) => { perPage = e.detail.perPage; currentPage = 1; }}
 	on:clone={(e) => openCloneModal(e.detail.item)}
-	on:edit={(e) => goto(resolve(`/templates/${e.detail.item.id}?edit=true`))}
+	on:edit={(e) => goto(`${resolve('/templates/[id]', { id: String(e.detail.item.id) })}?edit=true`)}
 	on:delete={(e) => openDeleteModal(e.detail.item)}
 	emptyMessage="No templates found"
 >

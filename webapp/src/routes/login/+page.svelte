@@ -42,6 +42,8 @@
 	}
 
 	async function handleLogin() {
+		if (loading) return;
+
 		if (!username || !password) {
 			error = 'Please enter both username and password';
 			return;
@@ -57,12 +59,6 @@
 			error = extractAPIError(err);
 		} finally {
 			loading = false;
-		}
-	}
-
-	function handleKeyPress(event: KeyboardEvent) {
-		if (event.key === 'Enter') {
-			handleLogin();
 		}
 	}
 </script>
@@ -102,9 +98,9 @@
 						id="username"
 						name="username"
 						type="text"
+						autocomplete="username"
 						required
 						bind:value={username}
-						on:keypress={handleKeyPress}
 						class="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 placeholder-gray-500 dark:placeholder-gray-400 text-gray-900 dark:text-white bg-white dark:bg-gray-700 rounded-t-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm"
 						placeholder="Username"
 						disabled={loading}
@@ -116,9 +112,9 @@
 						id="password"
 						name="password"
 						type="password"
+						autocomplete="current-password"
 						required
 						bind:value={password}
-						on:keypress={handleKeyPress}
 						class="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 placeholder-gray-500 dark:placeholder-gray-400 text-gray-900 dark:text-white bg-white dark:bg-gray-700 rounded-b-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm"
 						placeholder="Password"
 						disabled={loading}
@@ -127,7 +123,7 @@
 			</div>
 
 			{#if error}
-				<div class="rounded-md bg-red-50 dark:bg-red-900 p-4">
+				<div class="rounded-md bg-red-50 dark:bg-red-900 p-4" role="alert" aria-atomic="true">
 					<div class="flex">
 						<div class="flex-shrink-0">
 							<svg class="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">

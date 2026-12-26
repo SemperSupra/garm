@@ -11,7 +11,7 @@
 	function getLink(): string {
 		if (!linkTo || !item?.id) return '';
 		switch (linkTo) {
-			case 'forge_instance': return resolve(`/forge-instances/${item.id}`);
+			case 'forge_instance': return resolve('/forge-instances/[id]', { id: String(item.id) });
 			default: return '';
 		}
 	}

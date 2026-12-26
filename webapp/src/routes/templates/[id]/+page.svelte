@@ -15,6 +15,7 @@
 	import DeleteModal from '$lib/components/DeleteModal.svelte';
 	import { isCurrentUserAdmin } from '$lib/utils/jwt';
 	import { getForgeIcon } from '$lib/utils/common.js';
+	import { decodeBase64AsText, encodeTextAsBase64 } from '$lib/utils/file';
 	import { websocketStore } from '$lib/stores/websocket';
 
 	let loading = true;
@@ -26,7 +27,6 @@
 	let editForm = {
 		name: '',
 		description: '',
-		data: new Uint8Array()
 	};
 	let editTemplateContent = '';
 	let selectedLanguage: 'bash' | 'powershell' | 'python' | 'text' = 'text';
@@ -64,18 +64,9 @@
 			originalForm.name = template.name || '';
 			originalForm.description = template.description || '';
 			if (template.data) {
-				// Convert number array to text content
 				try {
-					if (Array.isArray(template.data)) {
-						// Convert number array to Uint8Array, then decode to text
-						const uint8Array = new Uint8Array(template.data);
-						editTemplateContent = new TextDecoder().decode(uint8Array);
-						originalTemplateContent = editTemplateContent;
-					} else {
-						// If it's a string (base64), decode it
-						editTemplateContent = atob(template.data as string);
-						originalTemplateContent = editTemplateContent;
-					}
+					editTemplateContent = decodeBase64AsText(template.data);
+					originalTemplateContent = editTemplateContent;
 				} catch (err) {
 					console.error('Failed to decode template data:', err);
 					editTemplateContent = '';
@@ -104,7 +95,7 @@
 			const params: UpdateTemplateParams = {
 				name: editForm.name,
 				description: editForm.description || undefined,
-				data: Array.from(new TextEncoder().encode(editTemplateContent)) // Convert text to number array
+				data: encodeTextAsBase64(editTemplateContent)
 			};
 
 			await garmApi.updateTemplate(template.id!, params);
@@ -192,16 +183,8 @@
 			editForm.name = template.name || '';
 			editForm.description = template.description || '';
 			if (template.data) {
-				// Convert number array to text content
 				try {
-					if (Array.isArray(template.data)) {
-						// Convert number array to Uint8Array, then decode to text
-						const uint8Array = new Uint8Array(template.data);
-						editTemplateContent = new TextDecoder().decode(uint8Array);
-					} else {
-						// If it's a string (base64), decode it
-						editTemplateContent = atob(template.data as string);
-					}
+					editTemplateContent = decodeBase64AsText(template.data);
 				} catch (err) {
 					console.error('Failed to decode template data:', err);
 					editTemplateContent = '';
@@ -241,16 +224,8 @@
 
 	function getTemplateContent(): string {
 		if (!template?.data) return '';
-		// Convert byte array back to original text content
 		try {
-			if (Array.isArray(template.data)) {
-				// Convert number array (bytes) to Uint8Array, then decode as UTF-8 text
-				const uint8Array = new Uint8Array(template.data);
-				return new TextDecoder().decode(uint8Array);
-			} else {
-				// Fallback: if it's a string (base64), decode it
-				return atob(template.data as string);
-			}
+			return decodeBase64AsText(template.data);
 		} catch (err) {
 			console.error('Failed to decode template data:', err);
 			return 'Error: Failed to decode template content';

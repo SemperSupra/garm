@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/svelte';
 import type { Template } from '$lib/api/generated/api.js';
+import { encodeTextAsBase64 } from '$lib/utils/file';
 
 // Mock $app/state (template detail page uses this, not $app/stores)
 vi.mock('$app/state', () => ({
@@ -58,7 +59,7 @@ const mockTemplate: Template = {
 	owner_id: 'system',
 	created_at: '2024-01-01T00:00:00Z',
 	updated_at: '2024-01-01T00:00:00Z',
-	data: Array.from(new TextEncoder().encode('#!/bin/bash\necho "Installing runner..."'))
+	data: encodeTextAsBase64('#!/bin/bash\necho "Installing runner..."')
 };
 
 describe('Template Detail Page Integration Tests', () => {

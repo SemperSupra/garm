@@ -1,4 +1,5 @@
 <script lang="ts">
+	export let id: string | undefined = undefined;
 	export let value: string = '';
 	export let placeholder: string = '{}';
 	export let rows: number = 4;
@@ -23,6 +24,7 @@
 
 <div class="relative">
 	<textarea
+		{id}
 		bind:value={value}
 		{placeholder}
 		{rows}

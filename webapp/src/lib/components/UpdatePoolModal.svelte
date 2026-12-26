@@ -12,6 +12,8 @@
 
 	export let pool: Pool | ScaleSet;
 	export let poolType: 'pool' | 'scaleset' = 'pool';
+	export let onSubmit: ((params: any) => Promise<void>) | undefined = undefined;
+	export let submissionStatus = '';
 
 	const dispatch = createEventDispatcher<{
 		close: void;
@@ -307,7 +309,11 @@
 					}
 				});
 
-				dispatch('submit', params);
+				if (onSubmit) {
+					await onSubmit(params);
+				} else {
+					dispatch('submit', params);
+				}
 			} else {
 				const pp = pool as Pool;
 				const params: UpdatePoolParams = {
@@ -337,7 +343,11 @@
 					}
 				});
 
-				dispatch('submit', params);
+				if (onSubmit) {
+					await onSubmit(params);
+				} else {
+					dispatch('submit', params);
+				}
 			}
 		} catch (err) {
 			error = extractAPIError(err);
@@ -353,7 +363,7 @@
 	$: submitLabel = isPool ? 'Update Pool' : 'Update Scale Set';
 </script>
 
-<Modal on:close={() => dispatch('close')}>
+<Modal dismissible={!loading} on:close={() => dispatch('close')}>
 	<div class="max-w-6xl w-full max-h-[90vh] overflow-y-auto">
 		<div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
 			<h2 class="text-xl font-semibold text-gray-900 dark:text-white">
@@ -362,6 +372,11 @@
 		</div>
 
 		<form on:submit|preventDefault={handleSubmit} class="p-6 space-y-6">
+			{#if submissionStatus}
+				<div class="rounded-md bg-blue-50 dark:bg-blue-900 p-4" role="status" aria-live="polite">
+					<p class="text-sm font-medium text-blue-800 dark:text-blue-200">{submissionStatus}</p>
+				</div>
+			{/if}
 			{#if error}
 				<div class="rounded-md bg-red-50 dark:bg-red-900 p-4">
 					<p class="text-sm font-medium text-red-800 dark:text-red-200">{error}</p>
@@ -451,6 +466,7 @@
 				<button
 					type="button"
 					on:click={() => dispatch('close')}
+					disabled={loading}
 					class="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 cursor-pointer"
 				>
 					Cancel

@@ -244,9 +244,25 @@
 	<!-- Runner type selector -->
 	<div>
 		<p class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">Runner Type</p>
-		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+		<details class="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
+			<summary class="cursor-pointer rounded-md text-sm font-medium text-blue-900 dark:text-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900">
+				How do Pools and Scale Sets schedule work?
+			</summary>
+			<div class="mt-3 grid grid-cols-1 gap-3 text-sm text-blue-900 dark:text-blue-100 sm:grid-cols-2">
+				<div>
+					<h3 class="font-semibold">Pool</h3>
+					<p class="mt-1 text-blue-800 dark:text-blue-200">GARM receives workflow job webhooks, matches job labels to pools, and provisions runners for matching work. Choose a pool for label-based scheduling.</p>
+				</div>
+				<div>
+					<h3 class="font-semibold">Scale Set</h3>
+					<p class="mt-1 text-blue-800 dark:text-blue-200">GitHub Actions manages a native Scale Set queue; GARM provisions runners when that queue needs capacity. Scale Sets require a GitHub forge.</p>
+				</div>
+			</div>
+		</details>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3" role="group" aria-label="Runner type">
 			<button
 				type="button"
+				aria-pressed={runnerType === 'pool'}
 				on:click={() => runnerType = 'pool'}
 				class="p-4 rounded-lg border-2 text-center transition-colors cursor-pointer
 					{runnerType === 'pool'
@@ -257,11 +273,12 @@
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
 				</svg>
 				<p class="text-sm font-medium {runnerType === 'pool' ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-white'}">Pool</p>
-				<p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Standard runner pool</p>
+				<p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Uses workflow labels to select a runner pool</p>
 			</button>
 
 			<button
 				type="button"
+				aria-pressed={runnerType === 'scaleset'}
 				on:click={() => { if (forgeType !== 'gitea') runnerType = 'scaleset'; }}
 				disabled={forgeType === 'gitea'}
 				class="p-4 rounded-lg border-2 text-center transition-colors
@@ -274,7 +291,7 @@
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/>
 				</svg>
 				<p class="text-sm font-medium {runnerType === 'scaleset' ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-white'}">Scale Set</p>
-				<p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{forgeType === 'gitea' ? 'GitHub only' : 'GitHub Actions Runner Scale Sets'}</p>
+				<p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{forgeType === 'gitea' ? 'GitHub only' : 'GitHub Actions manages the queue; GARM provisions runners'}</p>
 			</button>
 		</div>
 	</div>
@@ -587,12 +604,18 @@
 				{/if}
 
 				<!-- Extra Specs -->
-				<div>
-					<label for="runner-extra-specs" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-						Extra Specs (JSON)
-					</label>
-					<JsonEditor bind:value={extraSpecs} />
-				</div>
+				<details class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60">
+					<summary class="cursor-pointer rounded-md text-sm font-medium text-gray-800 dark:text-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900">
+						<span class="block">Provider-specific extra settings (JSON)</span>
+						<span class="mt-1 block text-xs font-normal text-gray-600 dark:text-gray-300">Most setups can leave this blank. Open it only when your provider needs additional machine options.</span>
+					</summary>
+					<div class="mt-3">
+						<label for="runner-extra-specs" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+							Extra Specs (JSON)
+						</label>
+						<JsonEditor id="runner-extra-specs" bind:value={extraSpecs} />
+					</div>
+				</details>
 			</div>
 
 			<div class="flex justify-between pt-4">
