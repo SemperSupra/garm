@@ -333,6 +333,41 @@
 			onDelete={() => showDeleteModal = true}
 		/>
 
+		<section class="rounded-lg bg-white p-4 text-sm text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200" aria-labelledby="controller-heading">
+			<h2 id="controller-heading" class="font-semibold text-gray-900 dark:text-white">Controller status</h2>
+			<p class="mt-1" aria-live="polite">
+				{#if updateState === 'unknown'}
+					Settings may be stale. Refresh this page before relying on the runner limit.
+				{:else if updateState === 'pending' || updateState === 'acknowledged'}
+					Waiting for GARM to confirm the new settings.
+				{:else if scaleSet.state === 'error'}
+					GARM reported an error. Review the controller logs before retrying.
+				{:else if scaleSet.state === 'pending_delete' || scaleSet.state === 'pending_force_delete'}
+					Deletion is pending. Avoid routing new jobs to this Scale Set.
+				{:else if scaleSet.state === 'pending_create'}
+					Creation is pending. Wait for GARM to confirm creation before routing jobs.
+				{:else if scaleSet.state !== 'created'}
+					Creation status is unknown. Refresh this page to check again.
+				{:else if !scaleSet.enabled}
+					This Scale Set is disabled. Check whether it was intentionally paused.
+				{:else if !scaleSet.max_runners || scaleSet.max_runners < 1}
+					No positive runner limit reported. Check the maximum runner setting.
+				{:else if (scaleSet.min_idle_runners ?? 0) > scaleSet.max_runners}
+					The minimum idle count exceeds the runner limit. Check both settings.
+				{:else}
+					GARM reports this Scale Set is enabled with a limit of {scaleSet.max_runners} {scaleSet.max_runners === 1 ? 'runner' : 'runners'}.
+				{/if}
+			</p>
+			<details class="mt-2">
+				<summary class="cursor-pointer font-medium text-blue-700 dark:text-blue-300">What should I check before running a job?</summary>
+				<ol class="mt-2 list-decimal space-y-1 pl-5">
+					<li>Check the controller state ({scaleSet.state || 'unknown'}) and compare the limit with other Scale Sets sharing the provider. A configured limit does not guarantee free capacity.</li>
+					<li>Confirm that the workflow targets this Scale Set and that its repository has access to the runner group in GitHub.</li>
+					<li>Compare queued and running jobs in GitHub with the instances below. Check provider health and confirm that finished runners were removed.</li>
+				</ol>
+			</details>
+		</section>
+
 		<!-- Scale Set Details -->
 		<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
 			<!-- Basic Information -->
