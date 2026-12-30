@@ -261,10 +261,10 @@
 				}
 				
 				if (formData.private_key_bytes !== '') {
-					// Convert base64 string to byte array for API
+					// Validate the base64 upload while retaining the OpenAPI wire string.
 					try {
-						const bytes = atob(formData.private_key_bytes);
-						appUpdate.private_key_bytes = Array.from(bytes, char => char.charCodeAt(0));
+						atob(formData.private_key_bytes);
+						appUpdate.private_key_bytes = formData.private_key_bytes;
 						hasAppChanges = true;
 					} catch (e) {
 						// Invalid base64, ignore
@@ -308,7 +308,7 @@
 					githubParams.app = {
 						app_id: parseInt(formData.app_id.trim()),
 						installation_id: parseInt(formData.installation_id.trim()),
-						private_key_bytes: Array.from(atob(formData.private_key_bytes), char => char.charCodeAt(0))
+						private_key_bytes: formData.private_key_bytes
 					};
 					githubParams.pat = {}; // Empty PAT object for App
 				}

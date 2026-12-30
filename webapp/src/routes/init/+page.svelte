@@ -273,6 +273,8 @@
 						type="button"
 						variant="ghost"
 						size="sm"
+						aria-expanded={showAdvanced}
+						aria-controls={showAdvanced ? 'init-advanced-configuration' : undefined}
 						on:click={() => showAdvanced = !showAdvanced}
 					>
 						<svg 
@@ -285,9 +287,12 @@
 						</svg>
 						Advanced Configuration (Optional)
 					</Button>
+					<p class="mt-1 max-w-2xl text-xs text-gray-600 dark:text-gray-300">
+						These URLs start with the address used to open GARM. Change them only if your proxy or custom routing requires a different address reachable by runners, your forge, or agents.
+					</p>
 
 					{#if showAdvanced}
-						<div class="mt-4 p-4 bg-gray-50 dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-600">
+						<div id="init-advanced-configuration" class="mt-4 p-4 bg-gray-50 dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-600">
 							<div class="space-y-4">
 								<!-- Metadata URL -->
 								<div>

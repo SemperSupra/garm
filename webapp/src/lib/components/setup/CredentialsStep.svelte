@@ -98,7 +98,7 @@
 					githubParams.app = {
 						app_id: parseInt(formData.app_id.trim()),
 						installation_id: parseInt(formData.installation_id.trim()),
-						private_key_bytes: Array.from(atob(formData.private_key_bytes), (char: string) => char.charCodeAt(0))
+						private_key_bytes: formData.private_key_bytes
 					};
 					githubParams.pat = {};
 				}

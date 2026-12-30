@@ -38,14 +38,15 @@ cors_origins = ["https://garm.example.com", "http://127.0.0.1:5173"]
 
 ## Development Server
 
-Your GARM server can be started and hosted anywhere. As long as you set the proper `cors_origins` URLs, your web-ui development server can be separate from your GARM server. To point the web app to the GARM server, you will need to create an `.env.development` file in the `webapp/` directory:
+Your GARM server can be hosted anywhere. The Vite dev server proxies API and WebSocket requests to GARM. It defaults to `http://localhost:9997`; set `VITE_GARM_API_URL` in `webapp/.env.development` when GARM is hosted elsewhere. Start from the example file:
 
 ```bash
-cd /home/ubuntu/garm/webapp
-echo "VITE_GARM_API_URL=http://localhost:9997" > .env
-echo "NODE_ENV=development" >> .env
+cd webapp
+cp .env.example .env.development
 npm run dev
 ```
+
+In Windows PowerShell, use `Copy-Item .env.example .env.development` in place of `cp`. Vite loads `.env.development` automatically.
 
 ## Asset Management
 

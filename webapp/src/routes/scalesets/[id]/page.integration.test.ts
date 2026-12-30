@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createMockScaleSet, createMockInstance } from '../../../test/factories.js';
 
 // Mock $app/state (this page uses $app/state, not $app/stores)
@@ -18,6 +18,8 @@ vi.mock('$lib/api/client.js', () => ({
 	garmApi: {
 		getScaleSet: vi.fn(),
 		updateScaleSet: vi.fn(),
+		listTemplates: vi.fn().mockResolvedValue([]),
+		listProxies: vi.fn().mockResolvedValue([]),
 		deleteScaleSet: vi.fn(),
 		deleteInstance: vi.fn()
 	}
@@ -57,6 +59,7 @@ vi.mock('$lib/stores/eager-cache.js', () => ({
 
 vi.mock('$lib/stores/toast.js', () => ({
 	toastStore: {
+		remove: vi.fn(),
 		success: vi.fn(),
 		error: vi.fn(),
 		info: vi.fn(),
@@ -227,5 +230,180 @@ describe('Scale Set Detail Page Integration Tests', () => {
 
 		// The detail header should not be rendered when there is an error
 		expect(screen.queryByRole('heading', { name: 'test-scaleset' })).not.toBeInTheDocument();
+	});
+
+	it.each(['123bogus', '123.5', '0123', '9007199254740993'])('refuses invalid route %s before reading', async (id) => {
+		const { page } = await import('$app/state');
+		const previous = page.params;
+		try {
+			Object.assign(page, { params: { id } });
+			render(ScaleSetDetailPage);
+			await screen.findByText('Invalid scale set ID');
+			expect(garmApi.getScaleSet).not.toHaveBeenCalled();
+		} finally {
+			Object.assign(page, { params: previous });
+		}
+	});
+
+	it.each([undefined, 456, '123'])('rejects initial data with controller ID %s', async (id) => {
+		(garmApi.getScaleSet as any).mockResolvedValueOnce({ ...mockScaleSet, id });
+		render(ScaleSetDetailPage);
+		await screen.findByText(/controller returned a different or missing scale set ID/i);
+		expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+	});
+
+	it.each([undefined, 456, '123'])('rejects matching settings with controller ID %s', async (id) => {
+		(garmApi.getScaleSet as any)
+			.mockResolvedValueOnce(mockScaleSet)
+			.mockResolvedValueOnce({ ...mockScaleSet, id, name: 'updated-scaleset' });
+		(garmApi.updateScaleSet as any).mockResolvedValue(undefined);
+		render(ScaleSetDetailPage);
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+		fireEvent.input(await screen.findByLabelText('Scale Set Name'), { target: { value: 'updated-scaleset' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent(/different or missing scale set ID/i);
+		expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+		expect(screen.getByRole('heading', { name: 'test-scaleset' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+		expect(garmApi.updateScaleSet).toHaveBeenCalledTimes(1);
+		const { toastStore } = await import('$lib/stores/toast.js');
+		expect(toastStore.success).not.toHaveBeenCalled();
+	});
+
+	it('reports the Scale Set update as verified only after matching controller readback', async () => {
+		const updatedScaleSet = createMockScaleSet({ ...mockScaleSet, name: 'updated-scaleset' });
+		(garmApi.getScaleSet as any)
+			.mockResolvedValueOnce(mockScaleSet)
+			.mockResolvedValueOnce(updatedScaleSet);
+		(garmApi.updateScaleSet as any).mockResolvedValue(undefined);
+
+		render(ScaleSetDetailPage);
+		await screen.findByRole('heading', { name: 'test-scaleset' });
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		const nameInput = await screen.findByLabelText('Scale Set Name');
+		fireEvent.input(nameInput, { target: { value: 'updated-scaleset' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+
+		await waitFor(() => expect(garmApi.updateScaleSet).toHaveBeenCalled());
+		expect(garmApi.updateScaleSet.mock.calls[0][1]).toEqual({ name: 'updated-scaleset', enable_shell: false });
+		await screen.findByText(/GARM controller readback verified for updated-scaleset/i);
+		expect(screen.getByRole('heading', { name: 'updated-scaleset' })).toBeInTheDocument();
+		expect(garmApi.updateScaleSet).toHaveBeenCalledWith(123, { name: 'updated-scaleset', enable_shell: false });
+		expect(garmApi.getScaleSet).toHaveBeenCalledTimes(2);
+		const { toastStore } = await import('$lib/stores/toast.js');
+		expect(toastStore.success).toHaveBeenCalledWith(
+			'Scale Set Update Verified',
+			expect.stringContaining('controller readback matches')
+		);
+	});
+
+	it('shows an unknown outcome and blocks another update when controller readback fails', async () => {
+		(garmApi.getScaleSet as any)
+			.mockResolvedValueOnce(mockScaleSet)
+			.mockRejectedValueOnce(new Error('Readback unavailable'));
+		(garmApi.updateScaleSet as any).mockResolvedValue(undefined);
+
+		render(ScaleSetDetailPage);
+		await screen.findByRole('heading', { name: 'test-scaleset' });
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		const nameInput = await screen.findByLabelText('Scale Set Name');
+		fireEvent.input(nameInput, { target: { value: 'updated-scaleset' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+
+		const unknownStatus = await screen.findByRole('alert');
+		expect(unknownStatus).toHaveTextContent('Update outcome unknown');
+		expect(unknownStatus).toHaveTextContent('displayed settings may be stale');
+		expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+		expect(garmApi.updateScaleSet).toHaveBeenCalledTimes(1);
+		const { toastStore } = await import('$lib/stores/toast.js');
+		expect(toastStore.warning).toHaveBeenCalledWith('Update Outcome Unknown', expect.any(String));
+		expect(toastStore.success).not.toHaveBeenCalled();
+	});
+
+	it('does not call an update verified when a fresh controller readback is stale', async () => {
+		(garmApi.getScaleSet as any)
+			.mockResolvedValueOnce(mockScaleSet)
+			.mockResolvedValueOnce(mockScaleSet);
+		(garmApi.updateScaleSet as any).mockResolvedValue(undefined);
+
+		render(ScaleSetDetailPage);
+		await screen.findByRole('heading', { name: 'test-scaleset' });
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		const nameInput = await screen.findByLabelText('Scale Set Name');
+		fireEvent.input(nameInput, { target: { value: 'updated-scaleset' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+
+		const unknownStatus = await screen.findByRole('alert');
+		expect(unknownStatus).toHaveTextContent('controller readback does not yet match');
+		expect(unknownStatus).toHaveTextContent('Update outcome unknown');
+		const { toastStore } = await import('$lib/stores/toast.js');
+		expect(toastStore.success).not.toHaveBeenCalled();
+	});
+
+	it.each(['during readback', 'after verification'])('holds conflicting scale set events %s', async (timing) => {
+		const { toastStore } = await import('$lib/stores/toast.js');
+		vi.mocked(toastStore.success).mockReturnValueOnce('verified-toast');
+		const { websocketStore } = await import('$lib/stores/websocket.js');
+		const updated = { ...mockScaleSet, name: 'updated-scaleset' };
+		let finish!: (value: typeof updated) => void;
+		garmApi.getScaleSet.mockResolvedValueOnce(mockScaleSet)
+			.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+		garmApi.updateScaleSet.mockResolvedValue(undefined);
+		render(ScaleSetDetailPage);
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+		fireEvent.input(await screen.findByLabelText('Scale Set Name'), { target: { value: updated.name } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+		await screen.findByText(/GARM accepted the update/i);
+
+		const subscription = vi.mocked(websocketStore.subscribeToEntity).mock.calls
+			.find(([entity]) => entity === 'scaleset')!;
+		const emit = (payload: typeof mockScaleSet) =>
+			subscription[2]({ 'entity-type': 'scaleset', operation: 'update', payload });
+		if (timing === 'after verification') {
+			finish(updated);
+			await screen.findByText(/controller readback verified/i);
+			emit({ ...mockScaleSet, id: 456 });
+			emit(updated);
+			emit(updated);
+			await screen.findByText(/controller readback verified/i);
+		}
+		emit(mockScaleSet);
+		if (timing === 'during readback') finish(updated);
+		expect(await screen.findByRole('alert')).toHaveTextContent(/conflicting scale set event/i);
+		if (timing === 'after verification') expect(toastStore.remove).toHaveBeenCalledWith('verified-toast');
+		else expect(toastStore.success).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+		emit(updated);
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled());
+		expect(screen.queryByText(/controller readback verified/i)).toBeNull();
+		expect(garmApi.updateScaleSet).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps the Scale Set submit pending through readback and prevents a duplicate request', async () => {
+		const updatedScaleSet = createMockScaleSet({ ...mockScaleSet, name: 'updated-scaleset' });
+		let resolveReadback: ((scaleSet: typeof mockScaleSet) => void) | undefined;
+		(garmApi.getScaleSet as any)
+			.mockResolvedValueOnce(mockScaleSet)
+			.mockImplementationOnce(() => new Promise((resolve) => { resolveReadback = resolve; }));
+		(garmApi.updateScaleSet as any).mockResolvedValue(undefined);
+
+		render(ScaleSetDetailPage);
+		await screen.findByRole('heading', { name: 'test-scaleset' });
+		fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		const nameInput = await screen.findByLabelText('Scale Set Name');
+		fireEvent.input(nameInput, { target: { value: 'updated-scaleset' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+
+		await screen.findByText(/GARM accepted the update\. Checking the controller readback/i);
+		const submitButton = screen.getByRole('button', { name: /Updating/i });
+		expect(submitButton).toBeDisabled();
+		fireEvent.click(submitButton);
+		expect(garmApi.updateScaleSet).toHaveBeenCalledTimes(1);
+
+		expect(resolveReadback).toBeDefined();
+		resolveReadback!(updatedScaleSet);
+		await screen.findByText(/GARM controller readback verified for updated-scaleset/i);
 	});
 });

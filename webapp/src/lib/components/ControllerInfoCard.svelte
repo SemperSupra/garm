@@ -7,6 +7,7 @@
 	import { garmApi } from '$lib/api/client.js';
 	import type { ControllerInfo, UpdateControllerParams, GARMAgentRelease } from '$lib/api/generated/api.js';
 	import CaCertUpload from './forms/CaCertUpload.svelte';
+	import { decodeBase64AsText } from '$lib/utils/file';
 
 	export let controllerInfo: ControllerInfo;
 	
@@ -45,7 +46,7 @@
 	let garmAgentReleasesUrl = '';
 	let syncGarmAgentTools = false;
 	let allowInsecureAgent = false;
-	let caCertBundleBytes: number[] | null = null;
+	let caCertBundleBase64: string | null = null;
 	let caCertBundleFileName = '';
 	let clearCaCertBundle = false;
 
@@ -109,31 +110,25 @@
 		agentVersionCustom = currentVersion;
 	}
 
-	function decodeCaCertBundle(bundle: number[] | string): string {
-		if (typeof bundle === 'string') {
-			// Go serializes []byte as a base64 string in JSON,
-			// despite the generated TypeScript type being Array<number>.
-			return atob(bundle);
-		}
-		return new TextDecoder().decode(new Uint8Array(bundle));
+	function decodeCaCertBundle(bundle: string): string {
+		return decodeBase64AsText(bundle);
 	}
 
 	function handleCaCertSelect(event: CustomEvent<{ base64: string; fileName: string }>) {
 		const { base64, fileName } = event.detail;
-		const text = atob(base64);
-		caCertBundleBytes = Array.from(text, (c) => c.charCodeAt(0));
+		caCertBundleBase64 = base64;
 		caCertBundleFileName = fileName;
 		clearCaCertBundle = false;
 	}
 
 	function handleCaCertClear() {
-		caCertBundleBytes = null;
+		caCertBundleBase64 = null;
 		caCertBundleFileName = '';
 		clearCaCertBundle = false;
 	}
 
 	function handleCaCertRemove() {
-		caCertBundleBytes = null;
+		caCertBundleBase64 = null;
 		caCertBundleFileName = '';
 		clearCaCertBundle = true;
 	}
@@ -148,7 +143,7 @@
 		garmAgentReleasesUrl = controllerInfo.garm_agent_releases_url || '';
 		syncGarmAgentTools = controllerInfo.enable_agent_tools_sync ?? false;
 		allowInsecureAgent = controllerInfo.allow_insecure_garm_agent ?? false;
-		caCertBundleBytes = null;
+		caCertBundleBase64 = null;
 		caCertBundleFileName = '';
 		clearCaCertBundle = false;
 
@@ -195,8 +190,8 @@
 
 			if (clearCaCertBundle) {
 				updateParams.clear_ca_cert_bundle = true;
-			} else if (caCertBundleBytes !== null) {
-				updateParams.ca_cert_bundle = caCertBundleBytes;
+			} else if (caCertBundleBase64 !== null) {
+				updateParams.ca_cert_bundle = caCertBundleBase64;
 			}
 
 			// Update controller settings
@@ -233,7 +228,7 @@
 		garmAgentReleasesUrl = '';
 		syncGarmAgentTools = false;
 		allowInsecureAgent = false;
-		caCertBundleBytes = null;
+		caCertBundleBase64 = null;
 		caCertBundleFileName = '';
 		clearCaCertBundle = false;
 		agentVersionChoice = 'latest';
@@ -826,7 +821,7 @@
 
 				<CaCertUpload
 					fileName={caCertBundleFileName}
-					hasExisting={!!controllerInfo.ca_cert_bundle?.length && !caCertBundleBytes}
+					hasExisting={!!controllerInfo.ca_cert_bundle?.length && !caCertBundleBase64}
 					pendingRemoval={clearCaCertBundle}
 					showView={!!controllerInfo.ca_cert_bundle?.length}
 					idPrefix="controller-"

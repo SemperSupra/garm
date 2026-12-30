@@ -96,10 +96,10 @@ export function getEntityType(entity: any): string {
  * Gets the URL for an entity detail page
  */
 export function getEntityUrl(entity: any): string {
-	if (entity.repo_id) return resolve(`/repositories/${entity.repo_id}`);
-	if (entity.org_id) return resolve(`/organizations/${entity.org_id}`);
-	if (entity.enterprise_id) return resolve(`/enterprises/${entity.enterprise_id}`);
-	if (entity.forge_instance_id) return resolve(`/forge-instances/${entity.forge_instance_id}`);
+	if (entity.repo_id) return resolve('/repositories/[id]', { id: String(entity.repo_id) });
+	if (entity.org_id) return resolve('/organizations/[id]', { id: String(entity.org_id) });
+	if (entity.enterprise_id) return resolve('/enterprises/[id]', { id: String(entity.enterprise_id) });
+	if (entity.forge_instance_id) return resolve('/forge-instances/[id]', { id: String(entity.forge_instance_id) });
 	return '#';
 }
 

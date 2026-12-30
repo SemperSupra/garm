@@ -141,6 +141,21 @@
 {/if}
 
 <!-- Authentication Type -->
+<details class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60">
+	<summary class="cursor-pointer rounded-md text-sm font-medium text-gray-800 dark:text-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900">
+		Which credential type should I choose?
+	</summary>
+	<div class="mt-3 grid grid-cols-1 gap-3 text-sm text-gray-700 dark:text-gray-200 sm:grid-cols-2">
+		<div>
+			<h3 class="font-semibold">PAT</h3>
+			<p class="mt-1 text-gray-600 dark:text-gray-300">Use a personal access token you already manage for the selected forge.</p>
+		</div>
+		<div>
+			<h3 class="font-semibold">GitHub App</h3>
+			<p class="mt-1 text-gray-600 dark:text-gray-300">Use this when your GitHub integration is configured as an App and you have its App ID, installation ID, and private key. Gitea supports PAT only.</p>
+		</div>
+	</div>
+</details>
 <div role="group" aria-labelledby="{idPrefix}auth-type-heading">
 	<div id="{idPrefix}auth-type-heading" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
 		Authentication Type <span class="text-red-500">*</span>
@@ -148,6 +163,7 @@
 	<div class="flex space-x-4">
 		<button
 			type="button"
+			aria-pressed={selectedAuthType === AuthType.PAT}
 			on:click={() => handleAuthTypeChange(AuthType.PAT)}
 			class="flex-1 py-2 px-4 text-sm font-medium rounded-md border focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer
 				{selectedAuthType === AuthType.PAT
@@ -158,6 +174,7 @@
 		</button>
 		<button
 			type="button"
+			aria-pressed={selectedAuthType === AuthType.APP}
 			on:click={() => { if (forgeType !== 'gitea') handleAuthTypeChange(AuthType.APP); }}
 			disabled={forgeType === 'gitea'}
 			class="flex-1 py-2 px-4 text-sm font-medium rounded-md border focus:outline-none focus:ring-2 focus:ring-blue-500
@@ -270,7 +287,7 @@
 		<label for="{idPrefix}private-key" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
 			Private Key <span class="text-red-500">*</span>
 		</label>
-		<div class="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-4 text-center hover:border-blue-400 dark:hover:border-blue-400 transition-colors">
+		<div class="border border-gray-300 dark:border-gray-600 rounded-lg p-4 text-center">
 			<input
 				type="file"
 				id="{idPrefix}private-key"
@@ -284,7 +301,6 @@
 				</svg>
 				<p class="text-sm text-gray-600 dark:text-gray-400">
 					<button type="button" on:click={() => document.getElementById(`${idPrefix}private-key`)?.click()} class="text-gray-900 dark:text-white hover:underline cursor-pointer">Choose a file</button>
-					or drag and drop
 				</p>
 				<p class="text-xs text-gray-500 dark:text-gray-400">PEM, KEY files only</p>
 			</div>

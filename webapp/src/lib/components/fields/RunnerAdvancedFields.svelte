@@ -27,6 +27,8 @@
 	function inputId(name: string): string {
 		return idPrefix ? `${idPrefix}-${name}` : name;
 	}
+
+	$: hasConfiguredExtraSpecs = extraSpecs.trim() !== '' && !/^\{\s*\}$/.test(extraSpecs.trim());
 </script>
 
 <div class="space-y-4">
@@ -81,16 +83,29 @@
 	{/if}
 
 	<!-- Extra Specs -->
-	<fieldset>
-		<legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-			Extra Specs (JSON)
-		</legend>
-		<JsonEditor
-			bind:value={extraSpecs}
-			rows={4}
-			placeholder="{'{}'}"
-		/>
-	</fieldset>
+	<details class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60">
+		<summary class="cursor-pointer rounded-md text-sm font-medium text-gray-800 dark:text-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900">
+			<span class="block">Provider-specific extra settings (JSON)</span>
+			<span class="mt-1 block text-xs font-normal text-gray-600 dark:text-gray-300">
+				{#if hasConfiguredExtraSpecs}
+					Configured. Open to review or edit these provider-specific options.
+				{:else}
+					Most setups can leave this blank. Use it only when your provider needs additional machine options.
+				{/if}
+			</span>
+		</summary>
+		<div class="mt-3">
+			<label for={inputId('extra-specs')} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+				Extra Specs (JSON)
+			</label>
+			<JsonEditor
+				id={inputId('extra-specs')}
+				bind:value={extraSpecs}
+				rows={4}
+				placeholder="{'{}'}"
+			/>
+		</div>
+	</details>
 
 	<!-- Enabled Checkbox -->
 	<div class="flex items-center">

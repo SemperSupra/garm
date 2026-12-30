@@ -107,25 +107,25 @@
 
 		switch (entityType) {
 			case 'repository':
-				return resolve(`/repositories/${entityId}`);
+				return resolve('/repositories/[id]', { id: String(entityId) });
 			case 'organization':
-				return resolve(`/organizations/${entityId}`);
+				return resolve('/organizations/[id]', { id: String(entityId) });
 			case 'enterprise':
-				return resolve(`/enterprises/${entityId}`);
+				return resolve('/enterprises/[id]', { id: String(entityId) });
 			case 'forge_instance':
-				return resolve(`/forge-instances/${entityId}`);
+				return resolve('/forge-instances/[id]', { id: String(entityId) });
 			case 'pool':
-				return resolve(`/pools/${entityId}`);
+				return resolve('/pools/[id]', { id: String(entityId) });
 			case 'scaleset':
-				return resolve(`/scalesets/${entityId}`);
+				return resolve('/scalesets/[id]', { id: String(entityId) });
 			case 'instance':
-				return resolve(`/instances/${encodeURIComponent(entityId)}`);
+				return resolve('/instances/[id]', { id: encodeURIComponent(entityId) });
 			case 'template':
-				return resolve(`/templates/${entityId}`);
+				return resolve('/templates/[id]', { id: String(entityId) });
 			case 'object':
-				return resolve(`/objects/${entityId}`);
+				return resolve('/objects/[id]', { id: String(entityId) });
 			case 'credentials':
-				return resolve(`/credentials/${item.forge_type || 'github'}/${entityId}`);
+				return resolve('/credentials/[forge_type]/[id]', { forge_type: String(item.forge_type || 'github'), id: String(entityId) });
 			default:
 				return '#';
 		}
