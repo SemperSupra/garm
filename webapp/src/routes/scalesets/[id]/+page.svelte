@@ -47,12 +47,19 @@
 		}
 	}
 
+	function requireScaleSetIdentity(observed: ScaleSet, expectedId: number) {
+		if (observed?.id !== expectedId) {
+			throw new Error('The controller returned a different or missing scale set ID.');
+		}
+	}
+
 	async function loadScaleSet(requestedScaleSetId: number, requestSequence: number) {
 		loading = true;
 		error = '';
 		try {
 			const loadedScaleSet = await garmApi.getScaleSet(requestedScaleSetId);
 			if (requestSequence !== loadRequestSequence || requestedScaleSetId !== scaleSetId) return;
+			requireScaleSetIdentity(loadedScaleSet, requestedScaleSetId);
 			scaleSet = loadedScaleSet;
 			// Ensure instances array always exists for websocket updates
 			if (!scaleSet.instances) {
@@ -112,6 +119,7 @@
 			updateStatusMessage = 'GARM accepted the update. Checking the controller readback…';
 			const refreshedScaleSet = await garmApi.getScaleSet(submittedScaleSetId);
 			if (!isCurrentRoute()) return;
+			requireScaleSetIdentity(refreshedScaleSet, submittedScaleSetId);
 			if (!updateMatchesReadback(params, refreshedScaleSet)) {
 				throw new Error('The controller readback does not yet match the submitted settings.');
 			}

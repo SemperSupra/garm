@@ -231,6 +231,32 @@ describe('Scale Set Detail Page Integration Tests', () => {
 		expect(screen.queryByRole('heading', { name: 'test-scaleset' })).not.toBeInTheDocument();
 	});
 
+	it.each([undefined, 456, '123'])('rejects initial data with controller ID %s', async (id) => {
+		(garmApi.getScaleSet as any).mockResolvedValueOnce({ ...mockScaleSet, id });
+		render(ScaleSetDetailPage);
+		await screen.findByText(/controller returned a different or missing scale set ID/i);
+		expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+	});
+
+	it.each([undefined, 456, '123'])('rejects matching settings with controller ID %s', async (id) => {
+		(garmApi.getScaleSet as any)
+			.mockResolvedValueOnce(mockScaleSet)
+			.mockResolvedValueOnce({ ...mockScaleSet, id, name: 'updated-scaleset' });
+		(garmApi.updateScaleSet as any).mockResolvedValue(undefined);
+		render(ScaleSetDetailPage);
+		fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+		fireEvent.input(await screen.findByLabelText('Scale Set Name'), { target: { value: 'updated-scaleset' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Update Scale Set' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent(/different or missing scale set ID/i);
+		expect(screen.getByRole('heading', { name: 'test-scaleset' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+		expect(garmApi.updateScaleSet).toHaveBeenCalledTimes(1);
+		const { toastStore } = await import('$lib/stores/toast.js');
+		expect(toastStore.success).not.toHaveBeenCalled();
+	});
+
 	it('reports the Scale Set update as verified only after matching controller readback', async () => {
 		const updatedScaleSet = createMockScaleSet({ ...mockScaleSet, name: 'updated-scaleset' });
 		(garmApi.getScaleSet as any)
