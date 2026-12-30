@@ -27,16 +27,38 @@
 	type UpdateState = 'idle' | 'pending' | 'acknowledged' | 'verified' | 'unknown';
 	let updateState: UpdateState = 'idle';
 	let updateStatusMessage = '';
+	let submittedSettings: UpdateScaleSetParams | null = null;
+	let conflictingEvent = false;
+	let verificationToast: string | undefined;
+
+	function clearVerificationToast() {
+		if (verificationToast) toastStore.remove(verificationToast);
+		verificationToast = undefined;
+	}
+
+	const conflictMessage = 'A conflicting scale set event arrived. Refresh this page to reconcile the controller settings.';
 	let lastRequestedScaleSetId: number | null = null;
 	let loadRequestSequence = 0;
 
-	$: scaleSetId = Number.parseInt(page.params.id || '0', 10) || 0;
+	function routeId(value: string | undefined) {
+		const id = Number(value);
+		return Number.isSafeInteger(id) && id > 0 && String(id) === value ? id : 0;
+	}
+
+	$: scaleSetId = routeId(page.params.id);
+	$: actionsBlocked = updateState !== 'idle' && updateState !== 'verified';
 	$: if (scaleSetId !== lastRequestedScaleSetId) {
 		lastRequestedScaleSetId = scaleSetId;
 		const requestSequence = ++loadRequestSequence;
+		clearVerificationToast();
 		scaleSet = null;
 		error = '';
 		showUpdateModal = false;
+		showDeleteModal = false;
+		showDeleteInstanceModal = false;
+		selectedInstance = null;
+		submittedSettings = null;
+		conflictingEvent = false;
 		updateState = 'idle';
 		updateStatusMessage = '';
 		if (Number.isInteger(scaleSetId) && scaleSetId > 0) {
@@ -105,12 +127,16 @@
 	}
 
 	async function handleUpdate(params: UpdateScaleSetParams) {
-		if (!scaleSet || updateState === 'pending' || updateState === 'acknowledged') return;
+		if (!scaleSet || scaleSet.id !== routeId(page.params.id) ||
+			(updateState !== 'idle' && updateState !== 'verified')) return;
 		const submittedScaleSetId = scaleSet.id!;
 		const routeRequestSequence = loadRequestSequence;
-		const isCurrentRoute = () => submittedScaleSetId === scaleSetId && routeRequestSequence === loadRequestSequence;
+		const isCurrentRoute = () => submittedScaleSetId === routeId(page.params.id) && routeRequestSequence === loadRequestSequence;
+		clearVerificationToast();
 		const scaleSetName = scaleSet.name || 'Scale Set';
 		updateState = 'pending';
+		submittedSettings = params;
+		conflictingEvent = false;
 		updateStatusMessage = 'Sending the update to the GARM controller…';
 		try {
 			await garmApi.updateScaleSet(submittedScaleSetId, params);
@@ -120,6 +146,8 @@
 			const refreshedScaleSet = await garmApi.getScaleSet(submittedScaleSetId);
 			if (!isCurrentRoute()) return;
 			requireScaleSetIdentity(refreshedScaleSet, submittedScaleSetId);
+			// A GET and a stream event have no shared ordering guarantee.
+			if (conflictingEvent) throw new Error(conflictMessage);
 			if (!updateMatchesReadback(params, refreshedScaleSet)) {
 				throw new Error('The controller readback does not yet match the submitted settings.');
 			}
@@ -129,7 +157,7 @@
 			updateState = 'verified';
 			const verifiedScaleSetName = refreshedScaleSet.name || scaleSetName;
 			updateStatusMessage = `GARM controller readback verified for ${verifiedScaleSetName}. This does not verify forge routing or TrueNAS runtime state.`;
-			toastStore.success(
+			verificationToast = toastStore.success(
 				'Scale Set Update Verified',
 				`GARM controller readback matches the submitted settings for ${verifiedScaleSetName}.`
 			);
@@ -144,7 +172,7 @@
 	}
 
 	async function handleDelete() {
-		if (!scaleSet) return;
+		if (!scaleSet || scaleSet.id !== routeId(page.params.id) || actionsBlocked) return;
 		try {
 			await garmApi.deleteScaleSet(scaleSet.id!);
 			goto(resolve('/scalesets'));
@@ -159,7 +187,7 @@
 	}
 
 	async function handleDeleteInstance() {
-		if (!selectedInstance) return;
+		if (!selectedInstance || !scaleSet || scaleSet.id !== routeId(page.params.id) || actionsBlocked) return;
 		try {
 			await garmApi.deleteInstance(selectedInstance.name!);
 			toastStore.success(
@@ -178,6 +206,7 @@
 	}
 
 	function openDeleteInstanceModal(instance: Instance) {
+		if (actionsBlocked) return;
 		selectedInstance = instance;
 		showDeleteInstanceModal = true;
 	}
@@ -200,7 +229,19 @@
 		if (event.operation === 'update') {
 			const updatedScaleSet = event.payload as ScaleSet;
 			// Only update if this is the scale set we're viewing
-			if (scaleSet && updatedScaleSet.id === scaleSet.id) {
+			if (scaleSet && updatedScaleSet?.id === scaleSet.id) {
+				if (submittedSettings && !updateMatchesReadback(submittedSettings, updatedScaleSet)) {
+					conflictingEvent = true;
+					if (updateState === 'verified') {
+						clearVerificationToast();
+						showUpdateModal = false;
+						showDeleteModal = false;
+						showDeleteInstanceModal = false;
+						selectedInstance = null;
+						updateState = 'unknown';
+						updateStatusMessage = `Update outcome unknown. ${conflictMessage}`;
+					}
+				}
 				scaleSet = updatedScaleSet;
 			}
 		} else if (event.operation === 'delete') {
@@ -267,6 +308,8 @@
 	});
 
 	onDestroy(() => {
+		clearVerificationToast();
+		loadRequestSequence++;
 		if (unsubscribeWebsocket) {
 			unsubscribeWebsocket();
 			unsubscribeWebsocket = null;
@@ -337,7 +380,8 @@
 				}
 				showUpdateModal = true;
 			}}
-			editDisabled={updateState === 'unknown'}
+			editDisabled={actionsBlocked}
+			deleteDisabled={actionsBlocked}
 			onDelete={() => showDeleteModal = true}
 		/>
 
@@ -529,7 +573,9 @@
 		{/if}
 
 		<!-- Instances -->
-		<InstancesSection instances={scaleSet.instances || []} entityType="scaleset" onDeleteInstance={openDeleteInstanceModal} />
+		<fieldset disabled={actionsBlocked} class="min-w-0">
+			<InstancesSection instances={scaleSet.instances || []} entityType="scaleset" onDeleteInstance={openDeleteInstanceModal} />
+		</fieldset>
 
 	{/if}
 </div>
